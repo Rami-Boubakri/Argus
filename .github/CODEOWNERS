@@ -1,0 +1,26 @@
+# Cross-ownership: each person reviews the OTHER person's code.
+# Later lines override earlier ones.
+
+# Default: shared files need both of us
+*                         @Rami-Boubakri @RayenHaouas
+
+# Person A's code (parsers, rules, detect), reviewed by Rami
+/src/argus/ingestion/     @Rami-Boubakri
+/src/argus/detection/     @Rami-Boubakri
+/rules/                   @Rami-Boubakri
+/lab/hydra/               @Rami-Boubakri
+/tests/unit/ingestion/    @Rami-Boubakri
+/tests/unit/detection/    @Rami-Boubakri
+
+# Person B's code (analytics, report), reviewed by Rayen
+/src/argus/analytics/     @RayenHaouas
+/src/argus/reporting/     @RayenHaouas
+/lab/nikto/               @RayenHaouas
+/tests/unit/analytics/    @RayenHaouas
+/tests/unit/reporting/    @RayenHaouas
+
+# Shared contract and repo rules: both
+/src/argus/models/        @Rami-Boubakri @RayenHaouas
+/.github/                 @Rami-Boubakri @RayenHaouas
+/pyproject.toml           @Rami-Boubakri @RayenHaouas
+/uv.lock                  @Rami-Boubakri @RayenHaouas
