@@ -13,8 +13,8 @@ import json
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import Enum, StrEnum
 from typing import Any
 
 __all__ = [
@@ -45,13 +45,13 @@ class SchemaError(ValueError):
 # ENUMS
 # ---------------------------------------------------------
 
-class Outcome(str, Enum):
+class Outcome(StrEnum):
     SUCCESS = "success"
     FAILURE = "failure"
     UNKNOWN = "unknown"
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
@@ -69,7 +69,7 @@ class Severity(str, Enum):
         return cls.LOW
 
 
-class DetectionType(str, Enum):
+class DetectionType(StrEnum):
     RULE = "rule"
     ANOMALY = "anomaly"
 
@@ -163,7 +163,7 @@ def _iso(ts: datetime | None) -> str | None:
     if ts is None:
         return None
     _check_timestamp("timestamp", ts)
-    return ts.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return ts.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _set(d: dict[str, Any], dotted: str, value: Any) -> None:
@@ -319,7 +319,7 @@ class Alert:
     events: list[Event]              # contributing events, at least one
 
     detection_type: DetectionType = DetectionType.RULE
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     # Main entities
@@ -397,7 +397,8 @@ class Alert:
         _set(d, "event.kind", "alert")
         _set(d, "event.id", self.id)
         _set(d, "event.category", ["intrusion_detection"])
-        _set(d, "event.severity", min(self.score, 99))  # capped at 99 per team decision; risk_score keeps full 0-100
+        # Capped at 99 per team decision; risk_score keeps the full 0-100 range
+        _set(d, "event.severity", min(self.score, 99))
         _set(d, "event.risk_score", float(self.score))
         _set(d, "event.risk_score_norm", float(self.score))
         _set(d, "event.start", _iso(self.start))
