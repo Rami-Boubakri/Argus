@@ -1,11 +1,18 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from argus.models.schema import (Alert, DetectionType, Event, MitreTechnique, Outcome,
-                             SchemaError, Severity)
+from argus.models.schema import (
+    Alert,
+    DetectionType,
+    Event,
+    MitreTechnique,
+    Outcome,
+    SchemaError,
+    Severity,
+)
 
-T0 = datetime(2026, 11, 10, 19, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 11, 10, 19, 0, tzinfo=UTC)
 BRUTE = MitreTechnique("TA0006", "Credential Access", "T1110", "Brute Force")
 
 
