@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -12,25 +12,29 @@ from argus.models.schema import Event, Outcome, SchemaError
 
 logger = logging.getLogger(__name__)
 
+SSH_SERVICE = r"(?P<service>sshd(?:-session)?)"
+
 SYSLOG_RE = re.compile(
     r"^(?P<month>[A-Z][a-z]{2})\s+"
     r"(?P<day>\d{1,2})\s+"
     r"(?P<clock>\d{2}:\d{2}:\d{2})\s+"
     r"(?P<host>\S+)\s+"
-    r"sshd\[(?P<pid>\d+)\]:\s+"
+    + SSH_SERVICE
+    + r"\[(?P<pid>\d+)\]:\s+"
     r"(?P<message>.*)$"
 )
 
 ISO_RE = re.compile(
     r"^(?P<timestamp>\d{4}-\d{2}-\d{2}T\S+)\s+"
     r"(?P<host>\S+)\s+"
-    r"sshd\[(?P<pid>\d+)\]:\s+"
+    + SSH_SERVICE
+    + r"\[(?P<pid>\d+)\]:\s+"
     r"(?P<message>.*)$"
 )
 
 SSH_LOGIN_RE = re.compile(
     r"^(?P<result>Failed|Accepted) "
-    r"(?P<method>password|publickey) "
+    r"(?P<method>password|publickey|keyboard-interactive/pam|none) "
     r"for (?:(?P<invalid>invalid user) )?"
     r"(?P<username>\S+) "
     r"from (?P<ip>\S+) "
@@ -58,7 +62,7 @@ def _parse_timestamp(
 
     timestamp = naive.replace(tzinfo=tz)
 
-    if timestamp - local_reference > timedelta(days=1):
+    if timestamp > local_reference:
         timestamp = timestamp.replace(year=timestamp.year - 1)
 
     return timestamp.astimezone(UTC)
@@ -124,7 +128,7 @@ def parse_auth_line(
             source_port=int(login["port"]),
             user_name=login["username"],
             host_hostname=match["host"],
-            process_name="sshd",
+            process_name=match["service"],
             process_pid=int(match["pid"]),
         )
 
