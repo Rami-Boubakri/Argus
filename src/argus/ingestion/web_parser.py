@@ -4,6 +4,7 @@ import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 from argus.models.schema import Event, Outcome, SchemaError
 
@@ -20,7 +21,19 @@ APACHE_RE = re.compile(
 )
 
 
-def extract_apache_fields(line: str) -> dict | None:
+class ApacheFields(TypedDict):
+    """Typed fields extracted from an Apache access log."""
+
+    timestamp: datetime
+    source_ip: str
+    http_method: str
+    url_original: str
+    http_status_code: int
+    user_agent: str
+    original: str
+
+
+def extract_apache_fields(line: str) -> ApacheFields | None:
     """Extract fields from one Apache Combined Log record."""
     match = APACHE_RE.fullmatch(line.strip())
 
@@ -82,8 +95,15 @@ def parse_web_line(line: str) -> Event | None:
             original=fields["original"],
             category=["web"],
             type=["access"],
-            outcome=(Outcome.SUCCESS if status < 400 else Outcome.FAILURE),
-            message=(f"{fields['http_method']} {fields['url_original']} {status}"),
+            outcome=(
+                Outcome.SUCCESS
+                if status < 400
+                else Outcome.FAILURE
+            ),
+            message=(
+                f"{fields['http_method']} "
+                f"{fields['url_original']} {status}"
+            ),
             source_ip=fields["source_ip"],
             http_method=fields["http_method"],
             url_original=fields["url_original"],
