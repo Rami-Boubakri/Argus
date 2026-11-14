@@ -12,7 +12,8 @@ What this script does, step by step:
 
 Usage (from the repo root):
     uv run python lab/synthetic/demo_anomaly.py
-    uv run python lab/synthetic/demo_anomaly.py --contamination 0.005 --out data/synthetic/demo
+    # default contamination (0.005)
+    uv run python lab/synthetic/demo_anomaly.py --contamination 0.01 --out data/synthetic/demo  # compare with old 1%
 """
 
 from __future__ import annotations
