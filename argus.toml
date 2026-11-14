@@ -1,0 +1,24 @@
+# ARGUS - Centralized Configuration
+
+[ingestion]
+source_timezone = "UTC"
+rejected_path = "data/rejected.jsonl"
+
+[detection]
+window_minutes = 5
+dedup_minutes = 15
+
+[analytics.zscore]
+threshold = 3.0
+min_baseline_windows = 30
+min_ratio_volume = 5
+
+[analytics.iforest]
+contamination = 0.005
+min_train_windows = 30
+n_estimators = 200
+random_state = 42
+
+[geoip]
+country_db = "data/GeoLite2-Country.mmdb"
+asn_db = "data/GeoLite2-ASN.mmdb"
