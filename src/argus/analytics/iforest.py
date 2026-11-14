@@ -24,7 +24,7 @@ Why we need it next to Z-score:
 
 Agreed rules (see plan):
     * train on a normal-only capture with at least 30 windows, else warn + skip
-    * contamination = 0.01 -> we accept that ~1% of normal windows look odd
+    * contamination = 0.005 -> we accept that ~0.5% of normal windows look odd (~1 in 200)
     * fixed random_state = 42 so results are reproducible (same input = same alerts)
     * bad input never crashes the pipeline (NaN / missing columns are handled)
 """
@@ -48,11 +48,11 @@ from argus.analytics.zscore import (
 
 logger = logging.getLogger(__name__)
 
-RULE_ID = "AN-IFOREST"         # agreed rule id for Isolation Forest alerts
-DEFAULT_CONTAMINATION = 0.01   # agreed: expected share of odd-looking windows (1%)
-MIN_TRAIN_WINDOWS = 30         # same minimum as the Z-score baseline
-RANDOM_STATE = 42              # fixed seed -> same trees every run (reproducible)
-N_ESTIMATORS = 200             # number of trees; more trees = more stable scores
+RULE_ID = "AN-IFOREST"  # agreed rule id for Isolation Forest alerts
+DEFAULT_CONTAMINATION = 0.005  # agreed: expected share of odd-looking windows (0.5%)
+MIN_TRAIN_WINDOWS = 30  # same minimum as the Z-score baseline
+RANDOM_STATE = 42  # fixed seed -> same trees every run (reproducible)
+N_ESTIMATORS = 200  # number of trees; more trees = more stable scores
 
 # Risk score: a window exactly on the threshold gets 50 (like z = 3 in Z-score),
 # and every +0.01 of anomaly score above the threshold adds 5 points.
@@ -77,12 +77,12 @@ class IForestModel:
     normal) and to fill missing values. They work like a hand-made scaler.
     """
 
-    model: IsolationForest     # the trained scikit-learn forest
-    features: list[str]        # feature columns the forest was trained on (in order)
-    median: dict[str, float]   # typical (middle) value of each feature in normal traffic
-    scale: dict[str, float]    # normal spread of each feature (std, with the Z-score floor)
-    threshold: float           # anomaly_score >= threshold -> anomaly (learned, see fit_model)
-    n_windows: int             # how many windows the model was trained on
+    model: IsolationForest  # the trained scikit-learn forest
+    features: list[str]  # feature columns the forest was trained on (in order)
+    median: dict[str, float]  # typical (middle) value of each feature in normal traffic
+    scale: dict[str, float]  # normal spread of each feature (std, with the Z-score floor)
+    threshold: float  # anomaly_score >= threshold -> anomaly (learned, see fit_model)
+    n_windows: int  # how many windows the model was trained on
 
 
 # ---------------------------------------------------------------------------
@@ -134,8 +134,9 @@ def fit_model(
     feature, so the caller can skip Isolation Forest instead of crashing.
     """
     if len(normal) < min_windows:
-        logger.warning("Isolation Forest skipped: only %d training windows (need %d)",
-                       len(normal), min_windows)
+        logger.warning(
+            "Isolation Forest skipped: only %d training windows (need %d)", len(normal), min_windows
+        )
         return None
 
     # 1. Keep only features that have at least one real number in normal traffic
@@ -175,8 +176,8 @@ def fit_model(
     # 3. Train the forest
     forest = IsolationForest(
         n_estimators=n_estimators,
-        contamination=contamination,  # sets the threshold so ~1% of normal is "odd"
-        random_state=random_state,    # reproducible trees
+        contamination=contamination,  # sets the threshold so ~0.5% of normal is "odd"
+        random_state=random_state,  # reproducible trees
     )
     forest.fit(matrix.to_numpy())
 
@@ -186,8 +187,12 @@ def fit_model(
     # everywhere in Argus, HIGHER score = MORE anomalous.
     threshold = -float(forest.offset_)
     return IForestModel(
-        model=forest, features=features, median=median, scale=scale,
-        threshold=threshold, n_windows=len(normal),
+        model=forest,
+        features=features,
+        median=median,
+        scale=scale,
+        threshold=threshold,
+        n_windows=len(normal),
     )
 
 
@@ -252,6 +257,6 @@ def detect(
     hits["risk_score"] = hits["anomaly_score"].map(lambda s: score_to_risk(s, cut))
 
     extra = [c for c in model.features if c in hits.columns]
-    return (hits[columns + extra]
-            .sort_values("anomaly_score", ascending=False)
-            .reset_index(drop=True))
+    return (
+        hits[columns + extra].sort_values("anomaly_score", ascending=False).reset_index(drop=True)
+    )
