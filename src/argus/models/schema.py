@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum, StrEnum
-from typing import Any
+from typing import Any, ClassVar
 
 __all__ = [
     "SchemaError",
@@ -183,6 +183,30 @@ def _set(d: dict[str, Any], dotted: str, value: Any) -> None:
     current[keys[-1]] = value
 
 
+def _get(d: dict[str, Any], dotted: str) -> Any:
+    """Read a dotted ECS path ("source.ip") from a nested dict. Reverse of _set().
+
+    Returns None when any part of the path is missing.
+    """
+    if dotted in d:  # "@timestamp" or an already-flat key
+        return d[dotted]
+    node: Any = d
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def _parse_ts(value: Any) -> datetime:
+    """Parse an ISO-8601 @timestamp (as written by _iso) back to an aware datetime."""
+    if not isinstance(value, str):
+        raise SchemaError("timestamp", "must be an ISO-8601 string", value)
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise SchemaError("timestamp", "is not valid ISO-8601", value) from None
+
 # ---------------------------------------------------------
 # EVENT MODEL
 # ---------------------------------------------------------
@@ -220,6 +244,33 @@ class Event:
     url_original: str | None = None
     http_status_code: int | None = None
     user_agent: str | None = None
+
+
+    # ECS path -> Event field. Same pairs as to_ecs(), so from_ecs() is its exact reverse.
+    # ClassVar = shared constant, not a dataclass field.
+    _ECS_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("event.id", "id"),
+        ("event.category", "category"),
+        ("event.type", "type"),
+        ("event.action", "action"),
+        ("event.outcome", "outcome"),
+        ("event.dataset", "dataset"),
+        ("event.original", "original"),
+        ("message", "message"),
+        ("source.ip", "source_ip"),
+        ("source.port", "source_port"),
+        ("destination.ip", "destination_ip"),
+        ("destination.port", "destination_port"),
+        ("user.name", "user_name"),
+        ("host.hostname", "host_hostname"),
+        ("process.name", "process_name"),
+        ("process.pid", "process_pid"),
+        ("log.level", "log_level"),
+        ("http.request.method", "http_method"),
+        ("url.original", "url_original"),
+        ("http.response.status_code", "http_status_code"),
+        ("user_agent.original", "user_agent"),
+    )
 
     def __post_init__(self) -> None:
         _check_timestamp("timestamp", self.timestamp)
@@ -277,6 +328,38 @@ class Event:
     def to_json(self) -> str:
         """One JSON line, ready for a .jsonl file."""
         return json.dumps(self.to_ecs(), ensure_ascii=False, separators=(",", ":"))
+
+
+    @classmethod
+    def from_ecs(cls, data: dict[str, Any]) -> Event:
+        """Rebuild an Event from to_ecs() output.
+
+        __post_init__ still validates everything, so a bad record raises
+        SchemaError instead of producing a broken Event.
+        """
+        if not isinstance(data, dict):
+            raise SchemaError("event", "must be a JSON object", data)
+        kwargs: dict[str, Any] = {
+            "timestamp": _parse_ts(_get(data, "@timestamp")),
+            "original": "",  # _set() drops an empty original, so restore it
+        }
+        for path, name in cls._ECS_FIELDS:
+            value = _get(data, path)
+            if value is not None:  # missing -> keep the dataclass default
+                kwargs[name] = value
+        try:
+            return cls(**kwargs)
+        except TypeError as exc:  # e.g. missing dataset/action
+            raise SchemaError("event", f"incomplete record: {exc}", data) from None
+
+    @classmethod
+    def from_json(cls, line: str) -> Event:
+        """Parse one JSONL line written by to_json()."""
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            raise SchemaError("event", "is not valid JSON", line[:80]) from None
+        return cls.from_ecs(data)
 
 
 # ---------------------------------------------------------

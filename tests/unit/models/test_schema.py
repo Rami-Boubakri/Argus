@@ -131,3 +131,31 @@ def test_anomaly_alert_without_mitre_ok():
     a = make_alert(mitre=None, detection_type="anomaly", rule_id="AN-ZSCORE")
     assert a.detection_type is DetectionType.ANOMALY
     assert "threat" not in a.to_ecs()
+
+
+def test_event_roundtrip_json():
+    e = make_event(http_method="get", url_original="/x", http_status_code=404)
+    back = Event.from_json(e.to_json())
+    assert back == e
+    assert back.to_json() == e.to_json()
+
+
+def test_event_from_ecs_missing_optional_fields_ok():
+    data = {
+        "@timestamp": "2026-11-14T10:00:00Z",
+        "event": {"dataset": "system.auth", "action": "ssh_login", "original": "raw",
+                  "category": ["authentication"], "type": ["start"], "outcome": "failure"},
+    }
+    e = Event.from_ecs(data)
+    assert e.source_ip is None
+    assert e.timestamp.tzinfo is not None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["not json", "[]", '{"@timestamp": "yesterday"}',
+     '{"@timestamp": "2026-11-14T10:00:00Z"}'],  # no dataset/action
+)
+def test_event_from_json_rejects_bad(bad):
+    with pytest.raises(SchemaError):
+        Event.from_json(bad)
