@@ -22,3 +22,43 @@ random_state = 42
 [geoip]
 country_db = "data/GeoLite2-Country.mmdb"
 asn_db = "data/GeoLite2-ASN.mmdb"
+
+
+# Default MITRE technique of an anomaly alert, chosen by its top feature.
+# A feature that is not listed leaves the alert untagged. If any [analytics.mitre.*]
+# table exists, this list replaces the built-in defaults completely.
+[analytics.mitre.failed_count]
+tactic_id = "TA0006"
+tactic_name = "Credential Access"
+technique_id = "T1110"
+technique_name = "Brute Force"
+
+[analytics.mitre.distinct_users]
+tactic_id = "TA0006"
+tactic_name = "Credential Access"
+technique_id = "T1110.003"
+technique_name = "Password Spraying"
+
+[analytics.mitre.ratio_4xx]
+tactic_id = "TA0043"
+tactic_name = "Reconnaissance"
+technique_id = "T1595"
+technique_name = "Active Scanning"
+
+[analytics.mitre.count_404]
+tactic_id = "TA0043"
+tactic_name = "Reconnaissance"
+technique_id = "T1595"
+technique_name = "Active Scanning"
+
+[analytics.mitre.distinct_urls]
+tactic_id = "TA0043"
+tactic_name = "Reconnaissance"
+technique_id = "T1595"
+technique_name = "Active Scanning"
+
+[analytics.mitre.sensitive_path_hits]
+tactic_id = "TA0043"
+tactic_name = "Reconnaissance"
+technique_id = "T1595"
+technique_name = "Active Scanning"
