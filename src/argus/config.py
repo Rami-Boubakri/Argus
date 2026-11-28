@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import math
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from argus.analytics.features import AUTH_FEATURES, WEB_FEATURES
+from argus.models.schema import MitreTechnique
 
 
 @dataclass(frozen=True)
@@ -36,11 +41,34 @@ class IForestConfig:
     n_estimators: int = 200
     random_state: int = 42
 
+_BRUTE_FORCE = MitreTechnique("TA0006", "Credential Access", "T1110", "Brute Force")
+_PASSWORD_SPRAYING = MitreTechnique(
+    "TA0006", "Credential Access", "T1110.003", "Password Spraying"
+)
+_ACTIVE_SCANNING = MitreTechnique("TA0043", "Reconnaissance", "T1595", "Active Scanning")
+
+# Default MITRE technique of an anomaly alert, chosen by its top feature. A feature that
+# is not listed leaves the alert untagged. Read-only on purpose (a frozen config must not
+# hold a dict that anyone can change).
+DEFAULT_ANOMALY_MITRE: Mapping[str, MitreTechnique] = MappingProxyType(
+    {
+        "failed_count": _BRUTE_FORCE,
+        "distinct_users": _PASSWORD_SPRAYING,
+        "ratio_4xx": _ACTIVE_SCANNING,
+        "count_404": _ACTIVE_SCANNING,
+        "distinct_urls": _ACTIVE_SCANNING,
+        "sensitive_path_hits": _ACTIVE_SCANNING,
+    }
+)
+
+_MITRE_FEATURES = frozenset(AUTH_FEATURES) | frozenset(WEB_FEATURES)
+_MITRE_KEYS = ("tactic_id", "tactic_name", "technique_id", "technique_name")
 
 @dataclass(frozen=True)
 class AnalyticsConfig:
     zscore: ZScoreConfig = field(default_factory=ZScoreConfig)
     iforest: IForestConfig = field(default_factory=IForestConfig)
+    mitre: Mapping[str, MitreTechnique] = field(default_factory=lambda: DEFAULT_ANOMALY_MITRE)
 
 
 @dataclass(frozen=True)
@@ -63,6 +91,31 @@ def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"Configuration section {name!r} must be a table")
     return value
+
+def _mitre_map(analytics: dict[str, Any]) -> Mapping[str, MitreTechnique]:
+    """The {top_feature: MitreTechnique} map from [analytics.mitre.<feature>] tables."""
+    if "mitre" not in analytics:
+        return DEFAULT_ANOMALY_MITRE
+    result: dict[str, MitreTechnique] = {}
+    for feature, entry in _section(analytics, "mitre").items():
+        name = f"analytics.mitre.{feature}"
+        if feature not in _MITRE_FEATURES:
+            raise ValueError(
+                f"{name} is not a known feature (one of {', '.join(sorted(_MITRE_FEATURES))})"
+            )
+        if not isinstance(entry, dict):
+            raise ValueError(f"{name} must be a table with {', '.join(_MITRE_KEYS)}")
+        unknown = sorted(set(entry) - set(_MITRE_KEYS))
+        if unknown:
+            raise ValueError(f"{name} has unknown keys: {', '.join(unknown)}")
+        missing = [key for key in _MITRE_KEYS if key not in entry]
+        if missing:
+            raise ValueError(f"{name} is missing: {', '.join(missing)}")
+        try:
+            result[feature] = MitreTechnique(*(entry[key] for key in _MITRE_KEYS))
+        except ValueError as exc:  # SchemaError is a ValueError
+            raise ValueError(f"{name}: {exc}") from None
+    return MappingProxyType(result)
 
 
 def _validate(config: ArgusConfig) -> None:
@@ -161,6 +214,7 @@ def load_config(path: str | Path = "argus.toml") -> ArgusConfig:
         analytics=AnalyticsConfig(
             zscore=ZScoreConfig(**_section(analytics, "zscore")),
             iforest=IForestConfig(**_section(analytics, "iforest")),
+            mitre=_mitre_map(analytics),
         ),
         geoip=GeoIPConfig(**geoip),
     )
