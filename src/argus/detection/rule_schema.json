@@ -1,0 +1,200 @@
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ARGUS Detection Rule",
+  "description": "Schema for ARGUS YAML detection rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "description",
+    "ruleset",
+    "score",
+    "mitre",
+    "match",
+    "threshold"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "#/$defs/nonBlankString"
+    },
+    "name": {
+      "$ref": "#/$defs/nonBlankString"
+    },
+    "description": {
+      "$ref": "#/$defs/nonBlankString"
+    },
+    "ruleset": {
+      "$ref": "#/$defs/nonBlankString"
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "mitre": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tactic_id",
+        "tactic_name",
+        "technique_id",
+        "technique_name"
+      ],
+      "properties": {
+        "tactic_id": {
+          "type": "string",
+          "pattern": "^TA[0-9]{4}$"
+        },
+        "tactic_name": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "technique_id": {
+          "type": "string",
+          "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"
+        },
+        "technique_name": {
+          "$ref": "#/$defs/nonBlankString"
+        }
+      }
+    },
+    "match": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "dataset": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "original": {
+          "type": "string"
+        },
+        "category": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "type": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outcome": {
+          "enum": ["success", "failure", "unknown"]
+        },
+        "message": {
+          "type": "string"
+        },
+        "source_ip": {
+          "type": "string"
+        },
+        "source_port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "destination_ip": {
+          "type": "string"
+        },
+        "destination_port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "user_name": {
+          "type": "string"
+        },
+        "host_hostname": {
+          "type": "string"
+        },
+        "process_name": {
+          "type": "string"
+        },
+        "process_pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "log_level": {
+          "type": "string"
+        },
+        "http_method": {
+          "type": "string"
+        },
+        "url_original": {
+          "type": "string"
+        },
+        "http_status_code": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "user_agent": {
+          "type": "string"
+        }
+      }
+    },
+    "threshold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "window_seconds",
+        "group_by"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "group_by": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "id",
+              "dataset",
+              "action",
+              "outcome",
+              "original",
+              "message",
+              "source_ip",
+              "source_port",
+              "destination_ip",
+              "destination_port",
+              "user_name",
+              "host_hostname",
+              "process_name",
+              "process_pid",
+              "log_level",
+              "http_method",
+              "url_original",
+              "http_status_code",
+              "user_agent"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "nonBlankString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    }
+  }
+}
