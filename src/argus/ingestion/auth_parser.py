@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from argus.ingestion.rejected import write_rejected
 from argus.models.schema import Event, Outcome, SchemaError
 
 logger = logging.getLogger(__name__)
@@ -18,17 +19,13 @@ SYSLOG_RE = re.compile(
     r"^(?P<month>[A-Z][a-z]{2})\s+"
     r"(?P<day>\d{1,2})\s+"
     r"(?P<clock>\d{2}:\d{2}:\d{2})\s+"
-    r"(?P<host>\S+)\s+"
-    + SSH_SERVICE
-    + r"\[(?P<pid>\d+)\]:\s+"
+    r"(?P<host>\S+)\s+" + SSH_SERVICE + r"\[(?P<pid>\d+)\]:\s+"
     r"(?P<message>.*)$"
 )
 
 ISO_RE = re.compile(
     r"^(?P<timestamp>\d{4}-\d{2}-\d{2}T\S+)\s+"
-    r"(?P<host>\S+)\s+"
-    + SSH_SERVICE
-    + r"\[(?P<pid>\d+)\]:\s+"
+    r"(?P<host>\S+)\s+" + SSH_SERVICE + r"\[(?P<pid>\d+)\]:\s+"
     r"(?P<message>.*)$"
 )
 
@@ -141,8 +138,14 @@ def parse_auth_file(
     path: Path,
     *,
     source_timezone: str = "UTC",
+    rejected_path: Path | None = None,
 ) -> list[Event]:
-    """Parse supported SSH login events from an auth.log file."""
+    """Parse SSH login events and journal rejected records.
+
+    The file modification time provides the reference year.
+    When rejected_path is supplied, malformed or unsupported
+    records are appended to the shared JSONL journal.
+    """
     reference = datetime.fromtimestamp(
         path.stat().st_mtime,
         tz=UTC,
@@ -152,6 +155,9 @@ def parse_auth_file(
 
     with path.open(encoding="utf-8", errors="replace") as file:
         for line_number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+
             event = parse_auth_line(
                 line,
                 reference=reference,
@@ -160,7 +166,19 @@ def parse_auth_file(
 
             if event is not None:
                 events.append(event)
-            elif line.strip():
+                continue
+
+            error = "Malformed or unsupported authentication record"
+
+            if rejected_path is not None:
+                write_rejected(
+                    rejected_path,
+                    source_path=path,
+                    line_number=line_number,
+                    error=error,
+                    original=line,
+                )
+            else:
                 logger.debug(
                     "Skipped unsupported auth record %s:%d",
                     path,

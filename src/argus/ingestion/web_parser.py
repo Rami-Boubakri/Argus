@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
+from argus.ingestion.rejected import write_rejected
 from argus.models.schema import Event, Outcome, SchemaError
 
 logger = logging.getLogger(__name__)
@@ -95,15 +96,8 @@ def parse_web_line(line: str) -> Event | None:
             original=fields["original"],
             category=["web"],
             type=["access"],
-            outcome=(
-                Outcome.SUCCESS
-                if status < 400
-                else Outcome.FAILURE
-            ),
-            message=(
-                f"{fields['http_method']} "
-                f"{fields['url_original']} {status}"
-            ),
+            outcome=(Outcome.SUCCESS if status < 400 else Outcome.FAILURE),
+            message=(f"{fields['http_method']} {fields['url_original']} {status}"),
             source_ip=fields["source_ip"],
             http_method=fields["http_method"],
             url_original=fields["url_original"],
@@ -116,17 +110,40 @@ def parse_web_line(line: str) -> Event | None:
         return None
 
 
-def parse_web_file(path: Path) -> list[Event]:
-    """Parse supported Apache access records from a log file."""
+def parse_web_file(
+    path: Path,
+    *,
+    rejected_path: Path | None = None,
+) -> list[Event]:
+    """Parse Apache access records and journal rejected lines.
+
+    When rejected_path is supplied, malformed or unsupported
+    records are appended to the shared JSONL journal.
+    """
     events: list[Event] = []
 
     with path.open(encoding="utf-8", errors="replace") as file:
         for line_number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+
             event = parse_web_line(line)
 
             if event is not None:
                 events.append(event)
-            elif line.strip():
+                continue
+
+            error = "Malformed or unsupported Apache record"
+
+            if rejected_path is not None:
+                write_rejected(
+                    rejected_path,
+                    source_path=path,
+                    line_number=line_number,
+                    error=error,
+                    original=line,
+                )
+            else:
                 logger.warning(
                     "Skipped invalid Apache record %s:%d",
                     path,
