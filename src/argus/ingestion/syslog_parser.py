@@ -6,13 +6,13 @@ Uses the existing centralized Event schema without modifications.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from argus.ingestion.rejected import write_rejected
 from argus.models.schema import Event, Outcome, SchemaError
 
 logger = logging.getLogger(__name__)
@@ -43,9 +43,7 @@ def _get_timezone(source_timezone: str) -> ZoneInfo:
     try:
         return ZoneInfo(source_timezone)
     except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
-        raise ValueError(
-            f"Invalid source timezone: {source_timezone!r}"
-        ) from exc
+        raise ValueError(f"Invalid source timezone: {source_timezone!r}") from exc
 
 
 def _parse_timestamp(
@@ -75,8 +73,7 @@ def _parse_timestamp(
     local_reference = reference.astimezone(timezone)
 
     naive = datetime.strptime(
-        f"{local_reference.year} "
-        f"{match['month']} {match['day']} {match['clock']}",
+        f"{local_reference.year} {match['month']} {match['day']} {match['clock']}",
         "%Y %b %d %H:%M:%S",
     )
 
@@ -155,7 +152,7 @@ def parse_syslog_file(
     Invalid records are skipped and logged as warnings.
 
     When rejected_path is supplied, rejected records are appended
-    as JSONL with filename, line number, and error information.
+    to the shared JSONL journal.
     """
     # Validate the configuration before processing the file.
     _get_timezone(source_timezone)
@@ -184,27 +181,20 @@ def parse_syslog_file(
 
             error = "Malformed or unsupported syslog record"
 
-            logger.warning(
-                "Rejected syslog record %s:%d: %s",
-                path,
-                line_number,
-                error,
-            )
-
             if rejected_path is not None:
-                rejected = {
-                    "file": str(path),
-                    "line_number": line_number,
-                    "error": error,
-                    "original": line.rstrip("\r\n"),
-                }
-
-                with rejected_path.open(
-                    "a",
-                    encoding="utf-8",
-                ) as rejected_file:
-                    rejected_file.write(
-                        json.dumps(rejected, ensure_ascii=False) + "\n"
-                    )
+                write_rejected(
+                    rejected_path,
+                    source_path=path,
+                    line_number=line_number,
+                    error=error,
+                    original=line,
+                )
+            else:
+                logger.warning(
+                    "Rejected syslog record %s:%d: %s",
+                    path,
+                    line_number,
+                    error,
+                )
 
     return events
