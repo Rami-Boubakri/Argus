@@ -138,18 +138,37 @@ def test_config_map_tags_anomaly_alerts() -> None:
     start = pd.Timestamp("2026-11-01T08:00Z")
     ip = "203.0.113.66"
     events = [
-        Event(timestamp=(start + pd.Timedelta(minutes=m)).to_pydatetime(), dataset="system.auth",
-              action="ssh_login", original=f"raw +{m}", source_ip=ip)
+        Event(
+            timestamp=(start + pd.Timedelta(minutes=m)).to_pydatetime(),
+            dataset="system.auth",
+            action="ssh_login",
+            original=f"raw +{m}",
+            source_ip=ip,
+        )
         for m in (1, 6)
     ]
-    base = {"source_ip": ip, "z_max": 8.0, "risk_score": 90, "failed_count": 150,
-            "success_count": 0, "distinct_users": 8, "failure_ratio": 1.0}
-    hits = pd.DataFrame([
-        {**base, "window_start": start, "top_feature": "failed_count"},
-        {**base, "window_start": start + pd.Timedelta(minutes=5), "top_feature": "failure_ratio"},
-    ])
+    base = {
+        "source_ip": ip,
+        "z_max": 8.0,
+        "risk_score": 90,
+        "failed_count": 150,
+        "success_count": 0,
+        "distinct_users": 8,
+        "failure_ratio": 1.0,
+    }
+    hits = pd.DataFrame(
+        [
+            {**base, "window_start": start, "top_feature": "failed_count"},
+            {
+                **base,
+                "window_start": start + pd.Timedelta(minutes=5),
+                "top_feature": "failure_ratio",
+            },
+        ]
+    )
     mitre = load_config(SHIPPED).analytics.mitre
-    first, second = sorted(build_anomaly_alerts(hits, events, "AN-ZSCORE", mitre=mitre),
-                           key=lambda a: a.start)
+    first, second = sorted(
+        build_anomaly_alerts(hits, events, "AN-ZSCORE", mitre=mitre), key=lambda a: a.start
+    )
     assert first.mitre == MitreTechnique("TA0006", "Credential Access", "T1110", "Brute Force")
     assert second.mitre is None  # failure_ratio is not in the map

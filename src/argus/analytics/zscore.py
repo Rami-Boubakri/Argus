@@ -32,9 +32,9 @@ from argus.analytics.features import KEY_COLUMNS
 
 logger = logging.getLogger(__name__)
 
-RULE_ID = "AN-ZSCORE"          # agreed rule id for Z-score alerts
-DEFAULT_THRESHOLD = 3.0        # z >= 3 = anomaly
-MIN_BASELINE_WINDOWS = 30      # below this the mean/std are not trustworthy
+RULE_ID = "AN-ZSCORE"  # agreed rule id for Z-score alerts
+DEFAULT_THRESHOLD = 3.0  # z >= 3 = anomaly
+MIN_BASELINE_WINDOWS = 30  # below this the mean/std are not trustworthy
 
 # Minimum std per feature ("std floor").
 # Problem: normal traffic is mostly zeros (no 404s, no failed logins), so the
@@ -42,10 +42,17 @@ MIN_BASELINE_WINDOWS = 30      # below this the mean/std are not trustworthy
 # Flooring the std means "one extra event is never an anomaly by itself".
 # Count features: floor 1.0 event. Ratios (0-1): floor 0.1. Lengths: 5 chars.
 STD_FLOOR = {
-    "failed_count": 1.0, "success_count": 1.0, "distinct_users": 1.0,
-    "request_count": 1.0, "distinct_urls": 1.0, "count_404": 1.0,
-    "distinct_user_agents": 1.0, "sensitive_path_hits": 1.0,
-    "failure_ratio": 0.1, "ratio_4xx": 0.1, "mean_url_length": 5.0,
+    "failed_count": 1.0,
+    "success_count": 1.0,
+    "distinct_users": 1.0,
+    "request_count": 1.0,
+    "distinct_urls": 1.0,
+    "count_404": 1.0,
+    "distinct_user_agents": 1.0,
+    "sensitive_path_hits": 1.0,
+    "failure_ratio": 0.1,
+    "ratio_4xx": 0.1,
+    "mean_url_length": 5.0,
 }
 DEFAULT_STD_FLOOR = 1.0
 
@@ -53,7 +60,7 @@ DEFAULT_STD_FLOOR = 1.0
 # A ratio only counts when the window has at least MIN_RATIO_VOLUME events.
 RATIO_VOLUME = {
     "failure_ratio": ("failed_count", "success_count"),  # volume = attempts
-    "ratio_4xx": ("request_count",),                     # volume = requests
+    "ratio_4xx": ("request_count",),  # volume = requests
 }
 MIN_RATIO_VOLUME = 5
 
@@ -85,8 +92,9 @@ def fit_baseline(
     so the caller can skip Z-score detection instead of crashing.
     """
     if len(normal) < min_windows:
-        logger.warning("Z-score skipped: only %d baseline windows (need %d)",
-                       len(normal), min_windows)
+        logger.warning(
+            "Z-score skipped: only %d baseline windows (need %d)", len(normal), min_windows
+        )
         return None
 
     mean: dict[str, float] = {}

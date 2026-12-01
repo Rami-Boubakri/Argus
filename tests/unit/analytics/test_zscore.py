@@ -16,16 +16,17 @@ T0 = pd.Timestamp("2026-11-01T08:00Z")
 def windows(rows: list[dict[str, float]], ip: str = "10.0.0.1") -> pd.DataFrame:
     """Build an auth feature table: one row per 5-minute window."""
     base = {"failed_count": 0, "success_count": 1, "distinct_users": 1, "failure_ratio": 0.0}
-    return pd.DataFrame([
-        {"source_ip": ip, "window_start": T0 + pd.Timedelta(minutes=5 * i), **base, **row}
-        for i, row in enumerate(rows)
-    ])
+    return pd.DataFrame(
+        [
+            {"source_ip": ip, "window_start": T0 + pd.Timedelta(minutes=5 * i), **base, **row}
+            for i, row in enumerate(rows)
+        ]
+    )
 
 
 def normal_baseline(n: int = 40) -> pd.DataFrame:
     """Quiet normal traffic: 1-2 logins, a failed one now and then."""
-    rows = [{"success_count": 1 + i % 2, "failed_count": 1 if i % 10 == 0 else 0}
-            for i in range(n)]
+    rows = [{"success_count": 1 + i % 2, "failed_count": 1 if i % 10 == 0 else 0} for i in range(n)]
     return windows(rows)
 
 
@@ -55,8 +56,10 @@ def test_std_zero_uses_floor_with_warning(caplog: pytest.LogCaptureFixture) -> N
 # --- detect --------------------------------------------------------------------
 def test_brute_force_is_flagged_with_explanation() -> None:
     b = zscore.fit_baseline(normal_baseline(), AUTH_FEATURES)
-    attack = windows([{"failed_count": 150, "success_count": 0,
-                       "distinct_users": 8, "failure_ratio": 1.0}], ip="203.0.113.66")
+    attack = windows(
+        [{"failed_count": 150, "success_count": 0, "distinct_users": 8, "failure_ratio": 1.0}],
+        ip="203.0.113.66",
+    )
 
     hits = zscore.detect(attack, b)
 

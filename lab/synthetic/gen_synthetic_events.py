@@ -43,8 +43,17 @@ TARGET_IP = "192.168.56.10"  # VirtualBox host-only network
 # 10 internal lab IPs + 2 "external" users (documentation ranges, RFC 5737)
 NORMAL_IPS = [f"192.168.56.{i}" for i in range(20, 30)] + ["198.51.100.7", "203.0.113.15"]
 NORMAL_USERS = ["alice", "bob", "carol", "deploy"]
-NORMAL_PAGES = ["/", "/index.html", "/about", "/contact", "/blog", "/blog/post-1",
-                "/static/app.css", "/static/app.js", "/images/logo.png"]
+NORMAL_PAGES = [
+    "/",
+    "/index.html",
+    "/about",
+    "/contact",
+    "/blog",
+    "/blog/post-1",
+    "/static/app.css",
+    "/static/app.js",
+    "/images/logo.png",
+]
 NORMAL_AGENTS = [  # real-looking browser user agents
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0",
@@ -59,9 +68,21 @@ SCAN_IP = "198.51.100.23"  # web scanner
 # Typical usernames from brute-force wordlists (none of them are real users here)
 WORDLIST_USERS = ["root", "admin", "test", "oracle", "ubuntu", "guest", "user", "pi"]
 # Sensitive paths a scanner like Nikto probes for (feeds the "sensitive-path hits" feature)
-SCAN_PATHS = ["/admin", "/.env", "/.git/config", "/wp-login.php", "/phpmyadmin/",
-              "/backup.zip", "/config.php", "/server-status", "/cgi-bin/test.cgi",
-              "/etc/passwd", "/login.php", "/robots.txt", "/xmlrpc.php"]
+SCAN_PATHS = [
+    "/admin",
+    "/.env",
+    "/.git/config",
+    "/wp-login.php",
+    "/phpmyadmin/",
+    "/backup.zip",
+    "/config.php",
+    "/server-status",
+    "/cgi-bin/test.cgi",
+    "/etc/passwd",
+    "/login.php",
+    "/robots.txt",
+    "/xmlrpc.php",
+]
 NIKTO_UA = "Mozilla/5.00 (Nikto/2.5.0) (Evasions:None) (Test:000123)"  # Nikto's default UA
 
 
@@ -76,18 +97,28 @@ def _syslog_time(t: datetime) -> str:
 def ssh_event(t: datetime, ip: str, user: str, ok: bool, rng: random.Random) -> Event:
     """One SSH login attempt, successful (ok=True) or failed."""
     port = rng.randint(40000, 65000)  # client's random source port
-    pid = rng.randint(1000, 9999)     # sshd process id
+    pid = rng.randint(1000, 9999)  # sshd process id
     verb = "Accepted password" if ok else "Failed password"
     # 'original' keeps a realistic raw line as evidence, like the real parser will
-    raw = (f"{_syslog_time(t)} {TARGET_HOST} sshd[{pid}]: "
-           f"{verb} for {user} from {ip} port {port} ssh2")
+    raw = (
+        f"{_syslog_time(t)} {TARGET_HOST} sshd[{pid}]: {verb} for {user} from {ip} port {port} ssh2"
+    )
     return Event(
-        timestamp=t, dataset="system.auth", action="ssh_login", original=raw,
+        timestamp=t,
+        dataset="system.auth",
+        action="ssh_login",
+        original=raw,
         category=["authentication"],
         type=["start"] if ok else ["denied"],  # ECS: login started vs access denied
         outcome=Outcome.SUCCESS if ok else Outcome.FAILURE,
-        source_ip=ip, source_port=port, destination_ip=TARGET_IP, destination_port=22,
-        user_name=user, host_hostname=TARGET_HOST, process_name="sshd", process_pid=pid,
+        source_ip=ip,
+        source_port=port,
+        destination_ip=TARGET_IP,
+        destination_port=22,
+        user_name=user,
+        host_hostname=TARGET_HOST,
+        process_name="sshd",
+        process_pid=pid,
     )
 
 
@@ -96,12 +127,21 @@ def web_event(t: datetime, ip: str, path: str, status: int, ua: str, method: str
     stamp = t.strftime("%d/%b/%Y:%H:%M:%S +0000")
     raw = f'{ip} - - [{stamp}] "{method} {path} HTTP/1.1" {status} 512 "-" "{ua}"'
     return Event(
-        timestamp=t, dataset="apache.access", action="http_request", original=raw,
-        category=["web"], type=["access"],
+        timestamp=t,
+        dataset="apache.access",
+        action="http_request",
+        original=raw,
+        category=["web"],
+        type=["access"],
         outcome=Outcome.SUCCESS if status < 400 else Outcome.FAILURE,  # 4xx/5xx = failure
-        source_ip=ip, destination_ip=TARGET_IP, destination_port=80,
-        host_hostname=TARGET_HOST, http_method=method, url_original=path,
-        http_status_code=status, user_agent=ua,
+        source_ip=ip,
+        destination_ip=TARGET_IP,
+        destination_port=80,
+        host_hostname=TARGET_HOST,
+        http_method=method,
+        url_original=path,
+        http_status_code=status,
+        user_agent=ua,
     )
 
 
@@ -122,8 +162,9 @@ def normal_traffic(start: datetime, hours: int, rng: random.Random) -> list[Even
             events.append(ssh_event(t, ip, rng.choice(NORMAL_USERS), ok, rng))
         else:
             status = 404 if rng.random() < 0.03 else 200  # a few broken links are normal
-            events.append(web_event(t, ip, rng.choice(NORMAL_PAGES), status,
-                                    rng.choice(NORMAL_AGENTS)))
+            events.append(
+                web_event(t, ip, rng.choice(NORMAL_PAGES), status, rng.choice(NORMAL_AGENTS))
+            )
     return events
 
 

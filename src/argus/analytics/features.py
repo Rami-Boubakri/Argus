@@ -31,15 +31,31 @@ KEY_COLUMNS = ["source_ip", "window_start"]
 
 AUTH_FEATURES = ["failed_count", "success_count", "distinct_users", "failure_ratio"]
 WEB_FEATURES = [
-    "request_count", "distinct_urls", "ratio_4xx", "count_404",
-    "distinct_user_agents", "mean_url_length", "sensitive_path_hits",
+    "request_count",
+    "distinct_urls",
+    "ratio_4xx",
+    "count_404",
+    "distinct_user_agents",
+    "mean_url_length",
+    "sensitive_path_hits",
 ]
 
 # Paths that normal visitors almost never request but scanners always do.
 # Matched as substrings, case-insensitive.
 SENSITIVE_PATHS = (
-    "/.env", "/.git", "/admin", "/wp-login", "/wp-admin", "/phpmyadmin", "/xmlrpc",
-    "/config", "/backup", "/server-status", "/cgi-bin", "/etc/passwd", "/.htaccess",
+    "/.env",
+    "/.git",
+    "/admin",
+    "/wp-login",
+    "/wp-admin",
+    "/phpmyadmin",
+    "/xmlrpc",
+    "/config",
+    "/backup",
+    "/server-status",
+    "/cgi-bin",
+    "/etc/passwd",
+    "/.htaccess",
 )
 
 # Map nested ECS fields to short, flat column names we use in pandas

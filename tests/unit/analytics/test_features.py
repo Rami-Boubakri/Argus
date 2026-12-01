@@ -22,17 +22,30 @@ T0 = datetime(2026, 11, 1, 8, 0, tzinfo=UTC)
 
 def ssh(minute: float, ip: str, user: str, ok: bool) -> Event:
     return Event(
-        timestamp=T0 + timedelta(minutes=minute), dataset="system.auth", action="ssh_login",
-        original="raw", category=["authentication"], type=["start" if ok else "denied"],
-        outcome=Outcome.SUCCESS if ok else Outcome.FAILURE, source_ip=ip, user_name=user,
+        timestamp=T0 + timedelta(minutes=minute),
+        dataset="system.auth",
+        action="ssh_login",
+        original="raw",
+        category=["authentication"],
+        type=["start" if ok else "denied"],
+        outcome=Outcome.SUCCESS if ok else Outcome.FAILURE,
+        source_ip=ip,
+        user_name=user,
     )
 
 
 def web(minute: float, ip: str, url: str, status: int, ua: str = "Mozilla") -> Event:
     return Event(
-        timestamp=T0 + timedelta(minutes=minute), dataset="apache.access",
-        action="http_request", original="raw", category=["web"], type=["access"],
-        source_ip=ip, url_original=url, http_status_code=status, user_agent=ua,
+        timestamp=T0 + timedelta(minutes=minute),
+        dataset="apache.access",
+        action="http_request",
+        original="raw",
+        category=["web"],
+        type=["access"],
+        source_ip=ip,
+        url_original=url,
+        http_status_code=status,
+        user_agent=ua,
     )
 
 

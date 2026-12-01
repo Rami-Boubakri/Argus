@@ -41,10 +41,9 @@ class IForestConfig:
     n_estimators: int = 200
     random_state: int = 42
 
+
 _BRUTE_FORCE = MitreTechnique("TA0006", "Credential Access", "T1110", "Brute Force")
-_PASSWORD_SPRAYING = MitreTechnique(
-    "TA0006", "Credential Access", "T1110.003", "Password Spraying"
-)
+_PASSWORD_SPRAYING = MitreTechnique("TA0006", "Credential Access", "T1110.003", "Password Spraying")
 _ACTIVE_SCANNING = MitreTechnique("TA0043", "Reconnaissance", "T1595", "Active Scanning")
 
 # Default MITRE technique of an anomaly alert, chosen by its top feature. A feature that
@@ -63,6 +62,7 @@ DEFAULT_ANOMALY_MITRE: Mapping[str, MitreTechnique] = MappingProxyType(
 
 _MITRE_FEATURES = frozenset(AUTH_FEATURES) | frozenset(WEB_FEATURES)
 _MITRE_KEYS = ("tactic_id", "tactic_name", "technique_id", "technique_name")
+
 
 @dataclass(frozen=True)
 class AnalyticsConfig:
@@ -91,6 +91,7 @@ def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"Configuration section {name!r} must be a table")
     return value
+
 
 def _mitre_map(analytics: dict[str, Any]) -> Mapping[str, MitreTechnique]:
     """The {top_feature: MitreTechnique} map from [analytics.mitre.<feature>] tables."""
@@ -154,11 +155,7 @@ def _validate(config: ArgusConfig) -> None:
     )
 
     threshold = config.analytics.zscore.threshold
-    if (
-        type(threshold) not in (int, float)
-        or not math.isfinite(threshold)
-        or threshold <= 0
-    ):
+    if type(threshold) not in (int, float) or not math.isfinite(threshold) or threshold <= 0:
         raise ValueError("Z-score threshold must be a finite positive number")
 
     # Isolation Forest configuration

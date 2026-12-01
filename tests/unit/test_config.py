@@ -1,4 +1,3 @@
-
 """Tests for centralized ARGUS configuration."""
 
 from pathlib import Path
@@ -23,9 +22,9 @@ def test_load_valid_config(tmp_path: Path) -> None:
     path = write_config(
         tmp_path,
         '[ingestion]\nsource_timezone = "UTC"\n'
-        '[detection]\nwindow_minutes = 10\n'
-        '[analytics.zscore]\nthreshold = 4.0\n'
-        '[analytics.iforest]\ncontamination = 0.01\n',
+        "[detection]\nwindow_minutes = 10\n"
+        "[analytics.zscore]\nthreshold = 4.0\n"
+        "[analytics.iforest]\ncontamination = 0.01\n",
     )
     config = load_config(path)
 
@@ -57,9 +56,7 @@ def test_reject_invalid_timezone(tmp_path: Path) -> None:
         ("[analytics.iforest]\nrandom_state = true\n", "random_state"),
     ],
 )
-def test_reject_invalid_values(
-    tmp_path: Path, content: str, message: str
-) -> None:
+def test_reject_invalid_values(tmp_path: Path, content: str, message: str) -> None:
     path = write_config(tmp_path, content)
     with pytest.raises(ValueError, match=message):
         load_config(path)
