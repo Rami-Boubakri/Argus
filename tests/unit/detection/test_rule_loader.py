@@ -385,3 +385,174 @@ def test_empty_directory(tmp_path: Path) -> None:
 def test_missing_directory(tmp_path: Path) -> None:
     with pytest.raises(NotADirectoryError):
         load_rules(tmp_path / "missing")
+
+
+# ---------------------------------------------------------
+# EXTENDED RULE OPERATORS (ARG-32)
+# ---------------------------------------------------------
+
+
+def test_load_contains_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+) -> None:
+    valid_rule["match"]["message"] = {
+        "contains": "for invalid user ",
+    }
+
+    path = write_rule(tmp_path / "contains.yml", valid_rule)
+
+    assert load_rule(path) == valid_rule
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {},
+        {"contains": ""},
+        {"contains": "   "},
+        {"contains": 123},
+        {"contains": None},
+        {"contains": ["invalid user"]},
+        {"regex": "invalid user"},
+        {"contains": "invalid user", "extra": True},
+    ],
+)
+def test_invalid_contains_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+    condition: dict[str, Any],
+) -> None:
+    valid_rule["match"]["message"] = condition
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["category", "outcome", "source_port", "http_status_code"],
+)
+def test_contains_rejected_on_unsupported_field(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+    field: str,
+) -> None:
+    valid_rule["match"][field] = {"contains": "test"}
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)
+
+
+def test_load_followed_by_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+) -> None:
+    valid_rule["followed_by"] = {
+        "dataset": "system.auth",
+        "action": "ssh_login",
+        "outcome": "success",
+    }
+
+    path = write_rule(tmp_path / "sequence.yml", valid_rule)
+
+    assert load_rule(path) == valid_rule
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {},
+        None,
+        "success",
+        [],
+        {"unknown_field": "value"},
+        {"outcome": "accepted"},
+        {"message": {"contains": ""}},
+    ],
+)
+def test_invalid_followed_by_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+    condition: Any,
+) -> None:
+    valid_rule["followed_by"] = condition
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)
+
+
+def test_load_distinct_by_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+) -> None:
+    valid_rule["threshold"]["distinct_by"] = "user_name"
+
+    path = write_rule(tmp_path / "distinct.yml", valid_rule)
+
+    assert load_rule(path) == valid_rule
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "",
+        "unknown_field",
+        "category",
+        "type",
+        None,
+        123,
+        ["user_name"],
+    ],
+)
+def test_invalid_distinct_by_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+    field: Any,
+) -> None:
+    valid_rule["threshold"]["distinct_by"] = field
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)
+
+
+def test_followed_by_and_distinct_by_are_mutually_exclusive(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+) -> None:
+    valid_rule["followed_by"] = {"outcome": "success"}
+    valid_rule["threshold"]["distinct_by"] = "user_name"
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)
+
+
+def test_load_rules_skips_invalid_extended_rule(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write_rule(tmp_path / "valid.yml", valid_rule)
+
+    valid_rule["id"] = "SL-AUTH-INVALID"
+    valid_rule["match"]["message"] = {"contains": ""}
+
+    write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with caplog.at_level(logging.WARNING):
+        rules = load_rules(tmp_path)
+
+    assert len(rules) == 1
+    assert rules[0]["id"] == "SL-AUTH-001"
+    assert "Rejected detection rule" in caplog.text
+    assert "invalid.yml" in caplog.text

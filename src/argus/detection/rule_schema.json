@@ -60,87 +60,10 @@
       }
     },
     "match": {
-      "type": "object",
-      "minProperties": 1,
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "dataset": {
-          "type": "string"
-        },
-        "action": {
-          "type": "string"
-        },
-        "original": {
-          "type": "string"
-        },
-        "category": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "type": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "outcome": {
-          "enum": ["success", "failure", "unknown"]
-        },
-        "message": {
-          "type": "string"
-        },
-        "source_ip": {
-          "type": "string"
-        },
-        "source_port": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "destination_ip": {
-          "type": "string"
-        },
-        "destination_port": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "user_name": {
-          "type": "string"
-        },
-        "host_hostname": {
-          "type": "string"
-        },
-        "process_name": {
-          "type": "string"
-        },
-        "process_pid": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "log_level": {
-          "type": "string"
-        },
-        "http_method": {
-          "type": "string"
-        },
-        "url_original": {
-          "type": "string"
-        },
-        "http_status_code": {
-          "type": "integer",
-          "minimum": 100,
-          "maximum": 599
-        },
-        "user_agent": {
-          "type": "string"
-        }
-      }
+      "$ref": "#/$defs/matchConditions"
+    },
+    "followed_by": {
+      "$ref": "#/$defs/matchConditions"
     },
     "threshold": {
       "type": "object",
@@ -164,29 +87,20 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {
-            "enum": [
-              "id",
-              "dataset",
-              "action",
-              "outcome",
-              "original",
-              "message",
-              "source_ip",
-              "source_port",
-              "destination_ip",
-              "destination_port",
-              "user_name",
-              "host_hostname",
-              "process_name",
-              "process_pid",
-              "log_level",
-              "http_method",
-              "url_original",
-              "http_status_code",
-              "user_agent"
-            ]
+            "$ref": "#/$defs/scalarField"
           }
+        },
+        "distinct_by": {
+          "$ref": "#/$defs/scalarField"
         }
+      }
+    }
+  },
+  "not": {
+    "required": ["followed_by"],
+    "properties": {
+      "threshold": {
+        "required": ["distinct_by"]
       }
     }
   },
@@ -195,6 +109,129 @@
       "type": "string",
       "minLength": 1,
       "pattern": "\\S"
+    },
+    "stringCondition": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contains"],
+          "properties": {
+            "contains": {
+              "$ref": "#/$defs/nonBlankString"
+            }
+          }
+        }
+      ]
+    },
+    "scalarField": {
+      "enum": [
+        "id",
+        "dataset",
+        "action",
+        "outcome",
+        "original",
+        "message",
+        "source_ip",
+        "source_port",
+        "destination_ip",
+        "destination_port",
+        "user_name",
+        "host_hostname",
+        "process_name",
+        "process_pid",
+        "log_level",
+        "http_method",
+        "url_original",
+        "http_status_code",
+        "user_agent"
+      ]
+    },
+    "matchConditions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "dataset": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "action": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "original": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "category": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "type": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outcome": {
+          "enum": ["success", "failure", "unknown"]
+        },
+        "message": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "source_ip": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "source_port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "destination_ip": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "destination_port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "user_name": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "host_hostname": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "process_name": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "process_pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "log_level": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "http_method": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "url_original": {
+          "$ref": "#/$defs/stringCondition"
+        },
+        "http_status_code": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "user_agent": {
+          "$ref": "#/$defs/stringCondition"
+        }
+      }
     }
   }
 }

@@ -1,0 +1,24 @@
+id: SL-AUTH-002
+name: SSH Invalid User
+description: Detects failed SSH login attempts targeting nonexistent user accounts.
+ruleset: argus-auth
+score: 45
+
+mitre:
+  tactic_id: TA0006
+  tactic_name: Credential Access
+  technique_id: T1110
+  technique_name: Brute Force
+
+match:
+  dataset: system.auth
+  action: ssh_login
+  outcome: failure
+  message:
+    contains: "for invalid user "
+
+threshold:
+  count: 1
+  window_seconds: 60
+  group_by:
+    - id

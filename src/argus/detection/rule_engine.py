@@ -17,7 +17,21 @@ def matches_event(event: Event, conditions: dict[str, Any]) -> bool:
     for field_name, expected in conditions.items():
         actual = getattr(event, field_name, None)
 
-        if actual is None or actual != expected:
+        if actual is None:
+            return False
+
+        if isinstance(expected, dict):
+            substring = expected.get("contains")
+
+            if (
+                not isinstance(actual, str)
+                or not isinstance(substring, str)
+                or not substring.strip()
+                or substring not in actual
+            ):
+                return False
+
+        elif actual != expected:
             return False
 
     return True
@@ -74,6 +88,22 @@ def build_alert(
     )
 
 
+def _window_count(
+    window: deque[Event],
+    distinct_by: str | None,
+) -> int:
+    """Count events or distinct nonempty field values in a window."""
+    if distinct_by is None:
+        return len(window)
+
+    values = {getattr(event, distinct_by, None) for event in window}
+
+    values.discard(None)
+    values.discard("")
+
+    return len(values)
+
+
 def evaluate_rule(
     events: list[Event],
     rule: dict[str, Any],
@@ -83,6 +113,8 @@ def evaluate_rule(
     required_count: int = threshold["count"]
     window_duration = timedelta(seconds=threshold["window_seconds"])
     group_by: list[str] = threshold["group_by"]
+    distinct_by: str | None = threshold.get("distinct_by")
+    followed_by: dict[str, Any] | None = rule.get("followed_by")
 
     windows: dict[tuple[Any, ...], deque[Event]] = defaultdict(deque)
     alerts: list[Alert] = []
@@ -93,7 +125,10 @@ def evaluate_rule(
     )
 
     for event in ordered_events:
-        if not matches_event(event, rule["match"]):
+        primary_match = matches_event(event, rule["match"])
+        secondary_match = followed_by is not None and matches_event(event, followed_by)
+
+        if not primary_match and not secondary_match:
             continue
 
         group_key = get_group_key(event, group_by)
@@ -108,11 +143,41 @@ def evaluate_rule(
         while window and (current_time - window[0].timestamp.astimezone(UTC) > window_duration):
             window.popleft()
 
-        previous_count = len(window)
+        # Evaluate the second stage of a sequential rule.
+        if secondary_match:
+            if len(window) >= required_count:
+                alert = build_alert(rule, [*window, event])
+                alerts.append(alert)
+
+                logger.info(
+                    "Rule %s triggered with %d contributing events",
+                    rule["id"],
+                    alert.event_count,
+                )
+
+                # Consume the matched sequence to prevent duplicate alerts.
+                window.clear()
+
+            continue
+
+        # Ignore missing distinct values.
+        if distinct_by is not None:
+            value = getattr(event, distinct_by, None)
+
+            if value is None or value == "":
+                continue
+
+        previous_count = _window_count(window, distinct_by)
         window.append(event)
 
+        # Sequential rules wait for a matching second-stage event.
+        if followed_by is not None:
+            continue
+
+        current_count = _window_count(window, distinct_by)
+
         # Trigger when the group crosses the configured threshold.
-        if previous_count < required_count <= len(window):
+        if previous_count < required_count <= current_count:
             alert = build_alert(rule, list(window))
             alerts.append(alert)
 
