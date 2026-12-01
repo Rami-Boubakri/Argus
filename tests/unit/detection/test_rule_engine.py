@@ -361,3 +361,254 @@ def test_empty_events(
 
 def test_empty_rules() -> None:
     assert evaluate_rules([make_event()], []) == []
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Failed password for invalid user admin", True),
+        ("Failed password for root", False),
+        ("Failed password for INVALID USER admin", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_contains_matching(message: str | None, expected: bool) -> None:
+    event = make_event()
+    event.message = message
+
+    conditions = {"message": {"contains": "for invalid user "}}
+
+    assert matches_event(event, conditions) is expected
+
+
+@pytest.mark.parametrize("operand", ["", "   ", 123, None])
+def test_contains_rejects_invalid_operand(operand: Any) -> None:
+    event = make_event()
+    event.message = "Failed password for invalid user admin"
+
+    assert not matches_event(event, {"message": {"contains": operand}})
+
+
+def test_contains_rejects_non_string_field() -> None:
+    event = make_event()
+
+    assert not matches_event(event, {"category": {"contains": "authentication"}})
+
+
+@pytest.fixture
+def sequential_rule(auth_rule: dict[str, Any]) -> dict[str, Any]:
+    auth_rule["followed_by"] = {
+        "dataset": "system.auth",
+        "action": "ssh_login",
+        "outcome": "success",
+    }
+
+    return auth_rule
+
+
+@pytest.mark.parametrize(
+    ("failure_times", "success_time", "expected"),
+    [
+        ([0, 10, 20, 30, 40], 50, 1),
+        ([0, 10, 20, 30, 40], 60, 1),
+        ([0, 10, 20, 30, 40], 61, 0),
+        ([0, 10, 20, 30], 40, 0),
+        ([], 50, 0),
+        ([10, 20, 30, 40, 50], 0, 0),
+    ],
+)
+def test_followed_by_threshold(
+    sequential_rule: dict[str, Any],
+    failure_times: list[int],
+    success_time: int,
+    expected: int,
+) -> None:
+    events = [make_event(t) for t in failure_times]
+    events.append(make_event(success_time, outcome=Outcome.SUCCESS))
+
+    alerts = evaluate_rule(events, sequential_rule)
+
+    assert len(alerts) == expected
+
+
+def test_followed_by_requires_success(
+    sequential_rule: dict[str, Any],
+) -> None:
+    events = [make_event(t) for t in [0, 10, 20, 30, 40]]
+
+    assert evaluate_rule(events, sequential_rule) == []
+
+
+def test_followed_by_different_source(
+    sequential_rule: dict[str, Any],
+) -> None:
+    events = [make_event(t) for t in [0, 10, 20, 30, 40]]
+    events.append(
+        make_event(
+            50,
+            source_ip="192.0.2.20",
+            outcome=Outcome.SUCCESS,
+        )
+    )
+
+    assert evaluate_rule(events, sequential_rule) == []
+
+
+def test_followed_by_alert_evidence(
+    sequential_rule: dict[str, Any],
+) -> None:
+    events = [make_event(t) for t in [0, 10, 20, 30, 40]]
+    events.append(make_event(50, outcome=Outcome.SUCCESS))
+
+    alerts = evaluate_rule(events, sequential_rule)
+
+    assert len(alerts) == 1
+    assert alerts[0].event_count == 6
+    assert alerts[0].events == events
+    assert alerts[0].timestamp == events[-1].timestamp
+    assert alerts[0].events[-1].outcome == Outcome.SUCCESS
+
+
+def test_followed_by_consumes_sequence(
+    sequential_rule: dict[str, Any],
+) -> None:
+    events = [make_event(t) for t in [0, 10, 20, 30, 40]]
+    events.append(make_event(50, outcome=Outcome.SUCCESS))
+    events.append(make_event(55, outcome=Outcome.SUCCESS))
+
+    alerts = evaluate_rule(events, sequential_rule)
+
+    assert len(alerts) == 1
+    assert alerts[0].event_count == 6
+
+
+def test_followed_by_second_sequence(
+    sequential_rule: dict[str, Any],
+) -> None:
+    events = [make_event(t) for t in [0, 10, 20, 30, 40]]
+    events.append(make_event(50, outcome=Outcome.SUCCESS))
+
+    events.extend(make_event(t) for t in [70, 80, 90, 100, 110])
+    events.append(make_event(120, outcome=Outcome.SUCCESS))
+
+    alerts = evaluate_rule(events, sequential_rule)
+
+    assert len(alerts) == 2
+    assert all(alert.event_count == 6 for alert in alerts)
+
+
+@pytest.fixture
+def distinct_rule(auth_rule: dict[str, Any]) -> dict[str, Any]:
+    auth_rule["threshold"]["distinct_by"] = "user_name"
+
+    return auth_rule
+
+
+@pytest.mark.parametrize(
+    ("usernames", "expected"),
+    [
+        (["user1", "user2", "user3", "user4", "user5"], 1),
+        (["root", "root", "root", "root", "root"], 0),
+        (["user1", "user2", "user3", "user4"], 0),
+        (["user1", "user2", "user3", "user4", "user4"], 0),
+        (["user1", "user1", "user2", "user3", "user4", "user5"], 1),
+        (["user1", "user2", "user3", "user4", ""], 0),
+    ],
+)
+def test_distinct_by_threshold(
+    distinct_rule: dict[str, Any],
+    usernames: list[str],
+    expected: int,
+) -> None:
+    events = [make_event(i * 5, user_name=username) for i, username in enumerate(usernames)]
+
+    assert len(evaluate_rule(events, distinct_rule)) == expected
+
+
+def test_distinct_by_missing_value(
+    distinct_rule: dict[str, Any],
+) -> None:
+    events = [make_event(i * 5, user_name=f"user{i}") for i in range(4)]
+
+    missing_user = make_event(25)
+    missing_user.user_name = None
+    events.append(missing_user)
+
+    assert evaluate_rule(events, distinct_rule) == []
+
+
+def test_distinct_by_different_sources(
+    distinct_rule: dict[str, Any],
+) -> None:
+    events = [make_event(i * 5, user_name=f"user{i}") for i in range(4)]
+    events.append(
+        make_event(
+            25,
+            user_name="user5",
+            source_ip="192.0.2.20",
+        )
+    )
+
+    assert evaluate_rule(events, distinct_rule) == []
+
+
+@pytest.mark.parametrize(
+    ("last_time", "expected"),
+    [(60, 1), (61, 0)],
+)
+def test_distinct_by_window_boundary(
+    distinct_rule: dict[str, Any],
+    last_time: int,
+    expected: int,
+) -> None:
+    events = [make_event(t, user_name=f"user{i}") for i, t in enumerate([0, 10, 20, 30, last_time])]
+
+    assert len(evaluate_rule(events, distinct_rule)) == expected
+
+
+def test_distinct_by_ignores_success(
+    distinct_rule: dict[str, Any],
+) -> None:
+    events = [make_event(i * 5, user_name=f"user{i}") for i in range(4)]
+    events.append(
+        make_event(
+            25,
+            user_name="user5",
+            outcome=Outcome.SUCCESS,
+        )
+    )
+
+    assert evaluate_rule(events, distinct_rule) == []
+
+
+def test_distinct_by_alert_evidence(
+    distinct_rule: dict[str, Any],
+) -> None:
+    usernames = ["user1", "user1", "user2", "user3", "user4", "user5"]
+    events = [make_event(i * 5, user_name=username) for i, username in enumerate(usernames)]
+
+    alerts = evaluate_rule(events, distinct_rule)
+
+    assert len(alerts) == 1
+    assert alerts[0].event_count == 6
+    assert alerts[0].events == events
+    assert alerts[0].user_name is None
+    assert alerts[0].source_ip == events[0].source_ip
+
+
+def test_distinct_by_no_repeated_alert(
+    distinct_rule: dict[str, Any],
+) -> None:
+    events = [make_event(i * 5, user_name=f"user{i}") for i in range(7)]
+
+    assert len(evaluate_rule(events, distinct_rule)) == 1
+
+
+def test_distinct_by_second_burst(
+    distinct_rule: dict[str, Any],
+) -> None:
+    events = [make_event(i * 5, user_name=f"user{i}") for i in range(5)]
+    events.extend(make_event(100 + i * 5, user_name=f"user{i}") for i in range(5))
+
+    assert len(evaluate_rule(events, distinct_rule)) == 2

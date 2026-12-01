@@ -1,0 +1,22 @@
+id: SL-AUTH-001
+name: SSH Brute Force
+description: Detects repeated failed SSH login attempts from the same source IP.
+ruleset: argus-auth
+score: 73
+
+mitre:
+  tactic_id: TA0006
+  tactic_name: Credential Access
+  technique_id: T1110
+  technique_name: Brute Force
+
+match:
+  dataset: system.auth
+  action: ssh_login
+  outcome: failure
+
+threshold:
+  count: 5
+  window_seconds: 60
+  group_by:
+    - source_ip

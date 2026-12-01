@@ -1,0 +1,27 @@
+id: SL-AUTH-003
+name: SSH Success After Repeated Failures
+description: Detects a successful SSH login following repeated failures from the same source IP.
+ruleset: argus-auth
+score: 85
+
+mitre:
+  tactic_id: TA0006
+  tactic_name: Credential Access
+  technique_id: T1110
+  technique_name: Brute Force
+
+match:
+  dataset: system.auth
+  action: ssh_login
+  outcome: failure
+
+followed_by:
+  dataset: system.auth
+  action: ssh_login
+  outcome: success
+
+threshold:
+  count: 5
+  window_seconds: 60
+  group_by:
+    - source_ip

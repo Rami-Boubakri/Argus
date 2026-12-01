@@ -22,6 +22,70 @@ Z-score and Isolation Forest, enriches alerts with GeoIP, and produces an HTML i
 - **Reporting:** standalone HTML incident report
 - **Validation:** tested against a real attack lab (Hydra brute force, Nikto scan) with ground-truth labels
 
+## Authentication detection rules
+
+The authentication ruleset (`rules/auth/`) evaluates normalized SSH events
+using the sliding-window rule engine.
+
+All four rules use the `argus-auth` ruleset and the MITRE ATT&CK
+Credential Access tactic (TA0006).
+
+| Rule ID | Detection condition | Score | Severity | MITRE technique |
+|---|---|---:|---|---|
+| SL-AUTH-001 | Five failed SSH logins from one IP within 60 seconds | 73 | High | T1110 |
+| SL-AUTH-002 | Failed SSH login targeting an invalid username | 45 | Medium | T1110 |
+| SL-AUTH-003 | Five failed SSH logins followed by a success from one IP within 60 seconds | 85 | High | T1110 |
+| SL-AUTH-004 | Failed SSH logins across five distinct usernames from one IP within 60 seconds | 75 | High | T1110.003 |
+
+### Rule operators
+
+The YAML rule schema supports:
+
+- Exact matching against normalized Event fields.
+- `contains`: case-sensitive substring matching on string fields.
+- `followed_by`: sequential detection requiring a secondary matching
+  event after the primary threshold is reached within the same window.
+- `threshold.distinct_by`: counting distinct nonempty scalar field
+  values instead of the total number of matching events.
+
+The `followed_by` and `distinct_by` operators cannot be combined in
+the same rule.
+
+Time windows include their configured boundary. Sequential rules consume
+the matched sequence after generating an alert.
+
+Rules produce Alert objects using the existing centralized ECS schema.
+No changes to the shared Event and Alert interfaces are required.
+
+### Validation
+
+Run the detection unit and integration tests:
+
+    uv run pytest tests/unit/detection tests/integration/test_rule_pipeline.py
+
+All four authentication rules have positive and negative synthetic tests.
+Integration tests validate raw SSH log ingestion, YAML loading, detection,
+alert evidence and ECS serialization.
+
+Existing Ubuntu lab logs have also been processed successfully to
+validate normal traffic handling.
+
+### Detection limitations
+
+- Invalid-user detection requires an explicit failed authentication
+  message containing the invalid-user marker. Standalone invalid-user
+  messages are not currently normalized by the SSH parser.
+- Password spraying is inferred from distinct usernames because SSH
+  authentication logs do not expose attempted passwords.
+- Multiple rules may generate alerts for the same activity.
+- Risk scores and thresholds are initial engineering defaults.
+- Positive detection against real attack captures remains to be validated.
+
+MITRE ATT&CK references:
+
+- [T1110 - Brute Force](https://attack.mitre.org/techniques/T1110/)
+- [T1110.003 - Password Spraying](https://attack.mitre.org/techniques/T1110/003/)
+
 ## Pipeline
 ```mermaid
 flowchart LR
