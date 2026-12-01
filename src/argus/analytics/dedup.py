@@ -43,9 +43,9 @@ class DedupResult:
     """One alert after deduplication, with what was merged into it."""
 
     alert: Alert
-    duplicate_count: int       # alerts merged INTO this one (0 = it was alone)
-    first_seen: datetime       # earliest event time of the whole group
-    last_seen: datetime        # latest event time of the whole group
+    duplicate_count: int  # alerts merged INTO this one (0 = it was alone)
+    first_seen: datetime  # earliest event time of the whole group
+    last_seen: datetime  # latest event time of the whole group
 
     def __post_init__(self) -> None:
         if isinstance(self.duplicate_count, bool) or not isinstance(self.duplicate_count, int):

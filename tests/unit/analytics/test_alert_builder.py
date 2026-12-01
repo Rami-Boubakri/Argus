@@ -50,8 +50,14 @@ def event(
 def zscore_hits(rows: list[dict[str, Any]] | None = None) -> pd.DataFrame:
     """A zscore.detect()-shaped table with one flagged auth window by default."""
     base: dict[str, Any] = {
-        "source_ip": ATTACKER, "window_start": T0, "z_max": 8.0, "top_feature": "failed_count",
-        "risk_score": 90, "failed_count": 150, "success_count": 0, "distinct_users": 8,
+        "source_ip": ATTACKER,
+        "window_start": T0,
+        "z_max": 8.0,
+        "top_feature": "failed_count",
+        "risk_score": 90,
+        "failed_count": 150,
+        "success_count": 0,
+        "distinct_users": 8,
         "failure_ratio": 1.0,
     }
     return pd.DataFrame([{**base, **row} for row in (rows if rows is not None else [{}])])
@@ -60,15 +66,22 @@ def zscore_hits(rows: list[dict[str, Any]] | None = None) -> pd.DataFrame:
 def iforest_hits(rows: list[dict[str, Any]] | None = None) -> pd.DataFrame:
     """An iforest.detect()-shaped table."""
     base: dict[str, Any] = {
-        "source_ip": ATTACKER, "window_start": T0, "anomaly_score": 0.71,
-        "top_feature": "failed_count", "risk_score": 77, "failed_count": 150,
-        "success_count": 0, "distinct_users": 8, "failure_ratio": 1.0,
+        "source_ip": ATTACKER,
+        "window_start": T0,
+        "anomaly_score": 0.71,
+        "top_feature": "failed_count",
+        "risk_score": 77,
+        "failed_count": 150,
+        "success_count": 0,
+        "distinct_users": 8,
+        "failure_ratio": 1.0,
     }
     return pd.DataFrame([{**base, **row} for row in (rows if rows is not None else [{}])])
 
 
-def one(hits: pd.DataFrame, events: list[Event], rule_id: str = "AN-ZSCORE",
-        **kwargs: Any) -> Alert:
+def one(
+    hits: pd.DataFrame, events: list[Event], rule_id: str = "AN-ZSCORE", **kwargs: Any
+) -> Alert:
     alerts = build_anomaly_alerts(hits, events, rule_id, **kwargs)
     assert len(alerts) == 1
     return alerts[0]
@@ -97,25 +110,29 @@ def test_iforest_row_becomes_anomaly_alert() -> None:
 def test_alert_references_the_events_of_that_ip_and_window() -> None:
     inside = [event(0), event(2.5), event(4.99)]
     outside = [
-        event(-0.01),                 # just before the window
-        event(5),                     # window end is exclusive
+        event(-0.01),  # just before the window
+        event(5),  # window end is exclusive
         event(2, ip="198.51.100.7"),  # other IP, same time
-        event(2, ip=None),            # no IP at all
+        event(2, ip=None),  # no IP at all
     ]
     alert = one(zscore_hits(), outside + inside)
     assert [e.id for e in alert.events] == [e.id for e in inside]  # oldest first
 
 
 def test_each_flagged_window_yields_one_alert_in_row_order() -> None:
-    hits = zscore_hits([
-        {"window_start": T0 + pd.Timedelta(minutes=10), "z_max": 9.0},
-        {"window_start": T0},
-        {"source_ip": "198.51.100.7"},
-    ])
+    hits = zscore_hits(
+        [
+            {"window_start": T0 + pd.Timedelta(minutes=10), "z_max": 9.0},
+            {"window_start": T0},
+            {"source_ip": "198.51.100.7"},
+        ]
+    )
     events = [event(11), event(1), event(1, ip="198.51.100.7")]
     alerts = build_anomaly_alerts(hits, events, "AN-ZSCORE")
     assert [(a.source_ip, a.start.minute) for a in alerts] == [
-        (ATTACKER, 11), (ATTACKER, 1), ("198.51.100.7", 1),
+        (ATTACKER, 11),
+        (ATTACKER, 1),
+        ("198.51.100.7", 1),
     ]
 
 
@@ -153,19 +170,27 @@ def test_missing_and_non_numeric_feature_values_do_not_crash() -> None:
 
 
 def test_description_without_feature_columns() -> None:
-    hits = zscore_hits().loc[:, ["source_ip", "window_start", "z_max", "top_feature",
-                                 "risk_score"]]
+    hits = zscore_hits().loc[:, ["source_ip", "window_start", "z_max", "top_feature", "risk_score"]]
     text = one(hits, [event(1)]).rule_description
     assert text.endswith("risk score = 90.")
     assert "Features" not in text
 
 
 # --- severity (derived by the schema from the score) ---------------------------------
-@pytest.mark.parametrize(("risk", "severity"), [
-    (0, Severity.LOW), (39, Severity.LOW), (40, Severity.MEDIUM), (50, Severity.MEDIUM),
-    (69, Severity.MEDIUM), (70, Severity.HIGH), (89, Severity.HIGH),
-    (90, Severity.CRITICAL), (100, Severity.CRITICAL),
-])
+@pytest.mark.parametrize(
+    ("risk", "severity"),
+    [
+        (0, Severity.LOW),
+        (39, Severity.LOW),
+        (40, Severity.MEDIUM),
+        (50, Severity.MEDIUM),
+        (69, Severity.MEDIUM),
+        (70, Severity.HIGH),
+        (89, Severity.HIGH),
+        (90, Severity.CRITICAL),
+        (100, Severity.CRITICAL),
+    ],
+)
 def test_severity_follows_the_risk_score(risk: int, severity: Severity) -> None:
     alert = one(zscore_hits([{"risk_score": risk}]), [event(1)])
     assert alert.score == risk
@@ -179,9 +204,17 @@ def test_detector_threshold_score_is_medium() -> None:
     assert one(zscore_hits([{"risk_score": risk}]), [event(1)]).severity is Severity.MEDIUM
 
 
-@pytest.mark.parametrize(("risk", "expected"), [
-    (120, 100), (100.0, 100), (49.6, 50), (49.4, 49), (-5, 0), (77.0, 77),
-])
+@pytest.mark.parametrize(
+    ("risk", "expected"),
+    [
+        (120, 100),
+        (100.0, 100),
+        (49.6, 50),
+        (49.4, 49),
+        (-5, 0),
+        (77.0, 77),
+    ],
+)
 def test_score_is_an_integer_between_0_and_100(risk: float, expected: int) -> None:
     alert = one(zscore_hits([{"risk_score": risk}]), [event(1)])
     assert alert.score == expected
@@ -243,10 +276,18 @@ def test_auth_features_attach_only_auth_events() -> None:
 
 
 def test_web_features_attach_only_web_events() -> None:
-    hits = pd.DataFrame([{
-        "source_ip": ATTACKER, "window_start": T0, "z_max": 6.0, "top_feature": "count_404",
-        "risk_score": 95, **{f: 1 for f in WEB_FEATURES},
-    }])
+    hits = pd.DataFrame(
+        [
+            {
+                "source_ip": ATTACKER,
+                "window_start": T0,
+                "z_max": 6.0,
+                "top_feature": "count_404",
+                "risk_score": 95,
+                **{f: 1 for f in WEB_FEATURES},
+            }
+        ]
+    )
     events = [event(1), event(2, dataset="apache.access"), event(3, dataset="apache.access")]
     alert = one(hits, events)
     assert [e.dataset for e in alert.events] == ["apache.access", "apache.access"]
@@ -254,8 +295,18 @@ def test_web_features_attach_only_web_events() -> None:
 
 
 def test_same_ip_and_window_in_two_datasets_gives_two_different_alerts() -> None:
-    web = pd.DataFrame([{"source_ip": ATTACKER, "window_start": T0, "z_max": 6.0,
-                         "top_feature": "count_404", "risk_score": 95, "count_404": 40}])
+    web = pd.DataFrame(
+        [
+            {
+                "source_ip": ATTACKER,
+                "window_start": T0,
+                "z_max": 6.0,
+                "top_feature": "count_404",
+                "risk_score": 95,
+                "count_404": 40,
+            }
+        ]
+    )
     events = [event(1), event(2, dataset="apache.access")]
     auth_alert = one(zscore_hits(), events)
     web_alert = one(web, events)
@@ -269,19 +320,21 @@ def test_explicit_dataset_overrides_the_guess() -> None:
 
 
 def test_unknown_feature_columns_attach_events_of_any_dataset() -> None:
-    hits = zscore_hits().loc[:, ["source_ip", "window_start", "z_max", "top_feature",
-                                 "risk_score"]]
+    hits = zscore_hits().loc[:, ["source_ip", "window_start", "z_max", "top_feature", "risk_score"]]
     alert = one(hits, [event(1), event(2, dataset="apache.access")])
     assert alert.event_count == 2
 
 
-@pytest.mark.parametrize(("columns", "expected"), [
-    (AUTH_FEATURES, "system.auth"),
-    (WEB_FEATURES, "apache.access"),
-    (["failed_count", "request_count"], None),  # mixed -> no guess
-    (["something_else"], None),
-    ([], None),
-])
+@pytest.mark.parametrize(
+    ("columns", "expected"),
+    [
+        (AUTH_FEATURES, "system.auth"),
+        (WEB_FEATURES, "apache.access"),
+        (["failed_count", "request_count"], None),  # mixed -> no guess
+        (["something_else"], None),
+        ([], None),
+    ],
+)
 def test_infer_dataset(columns: list[str], expected: str | None) -> None:
     assert infer_dataset(columns) == expected
 
@@ -296,8 +349,9 @@ def test_host_is_set_only_when_all_events_agree() -> None:
 
 def test_user_is_never_set_so_one_ip_keeps_one_dedup_key() -> None:
     first = one(zscore_hits(), [event(1, user="root")])
-    later = one(zscore_hits([{"window_start": T0 + pd.Timedelta(minutes=5)}]),
-                [event(6, user="admin")])
+    later = one(
+        zscore_hits([{"window_start": T0 + pd.Timedelta(minutes=5)}]), [event(6, user="admin")]
+    )
     assert first.user_name is None and later.user_name is None
     assert first.dedup_key == later.dedup_key
 
@@ -342,8 +396,9 @@ def test_window_must_be_positive(window: str | pd.Timedelta) -> None:
 def test_event_timezone_does_not_matter() -> None:
     # 09:02 in UTC+1 is 08:02 UTC, so it belongs to the 08:00 window
     local = datetime(2026, 11, 1, 9, 2, tzinfo=timezone(timedelta(hours=1)))
-    odd = Event(timestamp=local, dataset="system.auth", action="ssh_login", original="x",
-                source_ip=ATTACKER)
+    odd = Event(
+        timestamp=local, dataset="system.auth", action="ssh_login", original="x", source_ip=ATTACKER
+    )
     assert one(zscore_hits(), [odd]).event_count == 1
 
 
@@ -354,10 +409,10 @@ def test_empty_hits_give_no_alerts() -> None:
 
 def test_empty_detect_output_gives_no_alerts() -> None:
     # exactly what detect() returns without a baseline / model
-    assert build_anomaly_alerts(zscore.detect(zscore_hits(), None), [event(1)],
-                                "AN-ZSCORE") == []
-    assert build_anomaly_alerts(iforest.detect(iforest_hits(), None), [event(1)],
-                                "AN-IFOREST") == []
+    assert build_anomaly_alerts(zscore.detect(zscore_hits(), None), [event(1)], "AN-ZSCORE") == []
+    assert (
+        build_anomaly_alerts(iforest.detect(iforest_hits(), None), [event(1)], "AN-IFOREST") == []
+    )
 
 
 def test_no_events_gives_no_alerts_and_a_warning(caplog: pytest.LogCaptureFixture) -> None:
@@ -377,22 +432,24 @@ def test_window_without_events_is_skipped_but_the_others_are_kept(
     assert caplog.text.count("no event found") == 1
 
 
-@pytest.mark.parametrize("bad_row", [
-    {"source_ip": "not-an-ip"},
-    {"source_ip": None},
-    {"window_start": "yesterday-ish"},
-    {"window_start": None},
-    {"risk_score": float("nan")},
-    {"risk_score": "high"},
-    {"risk_score": float("inf")},
-])
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        {"source_ip": "not-an-ip"},
+        {"source_ip": None},
+        {"window_start": "yesterday-ish"},
+        {"window_start": None},
+        {"risk_score": float("nan")},
+        {"risk_score": "high"},
+        {"risk_score": float("inf")},
+    ],
+)
 def test_bad_rows_are_skipped_with_a_warning(
     bad_row: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     hits = zscore_hits([bad_row, {"source_ip": "198.51.100.7"}])
     with caplog.at_level(logging.WARNING):
-        alerts = build_anomaly_alerts(hits, [event(1), event(1, ip="198.51.100.7")],
-                                      "AN-ZSCORE")
+        alerts = build_anomaly_alerts(hits, [event(1), event(1, ip="198.51.100.7")], "AN-ZSCORE")
     assert [a.source_ip for a in alerts] == ["198.51.100.7"]
     assert "AN-ZSCORE: skipping" in caplog.text
 
@@ -452,8 +509,9 @@ def test_builtin_models_are_registered() -> None:
 
 
 def test_a_new_model_can_be_registered_and_used(registry: dict[str, AnomalyModel]) -> None:
-    register_model(AnomalyModel("AN-RF", "Random Forest classification", "p_attack",
-                                "attack probability"))
+    register_model(
+        AnomalyModel("AN-RF", "Random Forest classification", "p_attack", "attack probability")
+    )
     hits = zscore_hits([{"p_attack": 0.75, "risk_score": 75}]).drop(columns="z_max")
     alert = one(hits, [event(1)], "AN-RF")
     assert alert.rule_id == "AN-RF"
@@ -479,11 +537,17 @@ def test_model_fields_must_not_be_blank(field: str) -> None:
 
 # --- end to end with the real detectors ------------------------------------------------------
 def _normal_windows(n: int = 60) -> pd.DataFrame:
-    rows = [{
-        "source_ip": "10.0.0.1", "window_start": T0 - pd.Timedelta(minutes=5 * (n - i)),
-        "failed_count": 1 if i % 10 == 0 else 0, "success_count": 1 + i % 2,
-        "distinct_users": 1, "failure_ratio": 0.0,
-    } for i in range(n)]
+    rows = [
+        {
+            "source_ip": "10.0.0.1",
+            "window_start": T0 - pd.Timedelta(minutes=5 * (n - i)),
+            "failed_count": 1 if i % 10 == 0 else 0,
+            "success_count": 1 + i % 2,
+            "distinct_users": 1,
+            "failure_ratio": 0.0,
+        }
+        for i in range(n)
+    ]
     return pd.DataFrame(rows)
 
 

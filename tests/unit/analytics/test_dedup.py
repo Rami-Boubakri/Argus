@@ -300,12 +300,22 @@ def test_running_twice_gives_the_same_result() -> None:
 # --- with real anomaly alerts from the builder -------------------------------------
 def test_anomaly_alerts_from_consecutive_windows_merge() -> None:
     events = [make_event(m) for m in (1, 2, 6, 7, 11, 12)]
-    hits = pd.DataFrame([
-        {"source_ip": ATTACKER, "window_start": pd.Timestamp(T0) + pd.Timedelta(minutes=m),
-         "z_max": 8.0, "top_feature": "failed_count", "risk_score": score,
-         "failed_count": 150, "success_count": 0, "distinct_users": 8, "failure_ratio": 1.0}
-        for m, score in ((0, 80), (5, 95), (10, 85))
-    ])
+    hits = pd.DataFrame(
+        [
+            {
+                "source_ip": ATTACKER,
+                "window_start": pd.Timestamp(T0) + pd.Timedelta(minutes=m),
+                "z_max": 8.0,
+                "top_feature": "failed_count",
+                "risk_score": score,
+                "failed_count": 150,
+                "success_count": 0,
+                "distinct_users": 8,
+                "failure_ratio": 1.0,
+            }
+            for m, score in ((0, 80), (5, 95), (10, 85))
+        ]
+    )
     alerts = build_anomaly_alerts(hits, events, "AN-ZSCORE", mitre={"failed_count": BRUTE_FORCE})
     assert len(alerts) == 3
     [result] = dedup_alerts(alerts)

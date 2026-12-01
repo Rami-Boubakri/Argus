@@ -17,10 +17,12 @@ T0 = pd.Timestamp("2026-11-01T08:00Z")
 def windows(rows: list[dict[str, float | None]], ip: str = "10.0.0.1") -> pd.DataFrame:
     """Build an auth feature table: one row per 5-minute window."""
     base = {"failed_count": 0, "success_count": 1, "distinct_users": 1, "failure_ratio": 0.0}
-    return pd.DataFrame([
-        {"source_ip": ip, "window_start": T0 + pd.Timedelta(minutes=5 * i), **base, **row}
-        for i, row in enumerate(rows)
-    ])
+    return pd.DataFrame(
+        [
+            {"source_ip": ip, "window_start": T0 + pd.Timedelta(minutes=5 * i), **base, **row}
+            for i, row in enumerate(rows)
+        ]
+    )
 
 
 def normal_traffic(n: int = 200, seed: int = 7) -> pd.DataFrame:
@@ -35,15 +37,23 @@ def normal_traffic(n: int = 200, seed: int = 7) -> pd.DataFrame:
         success = int(rng.poisson(1.2))
         users = max(1, min(failed + success, 1 + int(rng.poisson(0.3))))
         total = failed + success
-        rows.append({"failed_count": failed, "success_count": success,
-                     "distinct_users": users,
-                     "failure_ratio": failed / total if total else 0.0})
+        rows.append(
+            {
+                "failed_count": failed,
+                "success_count": success,
+                "distinct_users": users,
+                "failure_ratio": failed / total if total else 0.0,
+            }
+        )
     return windows(rows)
 
 
 # One Hydra-style window: 150 failed logins on 8 usernames, no success
 BRUTE_FORCE: dict[str, float | None] = {
-    "failed_count": 150, "success_count": 0, "distinct_users": 8, "failure_ratio": 1.0,
+    "failed_count": 150,
+    "success_count": 0,
+    "distinct_users": 8,
+    "failure_ratio": 1.0,
 }
 
 
@@ -124,8 +134,10 @@ def test_same_seed_gives_same_scores() -> None:
     assert a is not None
     assert b is not None
     test = windows([BRUTE_FORCE, {"success_count": 3}])
-    np.testing.assert_array_equal(iforest.score_windows(test, a)["anomaly_score"],
-                                  iforest.score_windows(test, b)["anomaly_score"])
+    np.testing.assert_array_equal(
+        iforest.score_windows(test, a)["anomaly_score"],
+        iforest.score_windows(test, b)["anomaly_score"],
+    )
     assert a.threshold == b.threshold
 
 

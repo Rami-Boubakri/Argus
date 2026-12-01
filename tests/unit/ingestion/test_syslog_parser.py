@@ -47,17 +47,12 @@ def test_syslog_without_pid() -> None:
 
 
 def test_iso_syslog() -> None:
-    line = (
-        "2026-11-14T10:15:30+01:00 "
-        "ubuntu systemd[1]: Started service."
-    )
+    line = "2026-11-14T10:15:30+01:00 ubuntu systemd[1]: Started service."
 
     event = parse_syslog_line(line)
 
     assert event is not None
-    assert event.timestamp == datetime(
-        2026, 11, 14, 9, 15, 30, tzinfo=UTC
-    )
+    assert event.timestamp == datetime(2026, 11, 14, 9, 15, 30, tzinfo=UTC)
 
 
 def test_iso_utc_z_suffix() -> None:
@@ -66,9 +61,7 @@ def test_iso_utc_z_suffix() -> None:
     event = parse_syslog_line(line)
 
     assert event is not None
-    assert event.timestamp == datetime(
-        2026, 11, 14, 10, 15, 30, tzinfo=UTC
-    )
+    assert event.timestamp == datetime(2026, 11, 14, 10, 15, 30, tzinfo=UTC)
 
 
 def test_iso_without_timezone() -> None:
@@ -80,9 +73,7 @@ def test_iso_without_timezone() -> None:
     )
 
     assert event is not None
-    assert event.timestamp == datetime(
-        2026, 11, 14, 9, 15, 30, tzinfo=UTC
-    )
+    assert event.timestamp == datetime(2026, 11, 14, 9, 15, 30, tzinfo=UTC)
 
 
 def test_classic_timezone_conversion() -> None:
@@ -95,9 +86,7 @@ def test_classic_timezone_conversion() -> None:
     )
 
     assert event is not None
-    assert event.timestamp == datetime(
-        2026, 11, 14, 9, 15, 30, tzinfo=UTC
-    )
+    assert event.timestamp == datetime(2026, 11, 14, 9, 15, 30, tzinfo=UTC)
 
 
 def test_year_rollover() -> None:
@@ -109,9 +98,7 @@ def test_year_rollover() -> None:
     )
 
     assert event is not None
-    assert event.timestamp == datetime(
-        2025, 12, 31, 23, 59, 30, tzinfo=UTC
-    )
+    assert event.timestamp == datetime(2025, 12, 31, 23, 59, 30, tzinfo=UTC)
 
 
 def test_future_timestamp_rolls_back() -> None:
@@ -210,12 +197,7 @@ def test_rejected_jsonl(tmp_path: Path) -> None:
     assert len(events) == 1
     assert rejected_path.exists()
 
-    rejected = [
-        json.loads(line)
-        for line in rejected_path.read_text(
-            encoding="utf-8"
-        ).splitlines()
-    ]
+    rejected = [json.loads(line) for line in rejected_path.read_text(encoding="utf-8").splitlines()]
 
     assert len(rejected) == 2
     assert rejected[0]["file"] == str(path)
@@ -236,9 +218,7 @@ def test_rejected_jsonl_appends(tmp_path: Path) -> None:
     parse_syslog_file(path, rejected_path=rejected_path)
     parse_syslog_file(path, rejected_path=rejected_path)
 
-    lines = rejected_path.read_text(
-        encoding="utf-8"
-    ).splitlines()
+    lines = rejected_path.read_text(encoding="utf-8").splitlines()
 
     assert len(lines) == 2
 

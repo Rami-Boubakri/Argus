@@ -46,8 +46,8 @@ from argus.models.schema import Alert, DetectionType, Event, MitreTechnique
 
 logger = logging.getLogger(__name__)
 
-RULESET = "argus-anomaly"      # ruleset name shared by all anomaly alerts
-RF_RULE_ID = "AN-RF"           # reserved for the Random Forest story (not built here)
+RULESET = "argus-anomaly"  # ruleset name shared by all anomaly alerts
+RF_RULE_ID = "AN-RF"  # reserved for the Random Forest story (not built here)
 
 # Fixed namespace: the same window always gets the same alert id, on every machine.
 _ID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "argus.anomaly-alerts")
@@ -67,10 +67,10 @@ _DATASET_BY_FEATURES = (
 class AnomalyModel:
     """Describes one detector for the builder: its alert identity and score column."""
 
-    rule_id: str           # AN-ZSCORE, AN-IFOREST, AN-RF
-    rule_name: str         # short human name shown in the report
-    score_column: str      # raw model score in detect(): z_max, anomaly_score, ...
-    score_label: str       # how the raw score is named in the description
+    rule_id: str  # AN-ZSCORE, AN-IFOREST, AN-RF
+    rule_name: str  # short human name shown in the report
+    score_column: str  # raw model score in detect(): z_max, anomaly_score, ...
+    score_label: str  # how the raw score is named in the description
 
     def __post_init__(self) -> None:
         for name in ("rule_id", "rule_name", "score_column", "score_label"):
@@ -89,8 +89,9 @@ def register_model(model: AnomalyModel) -> None:
 
 
 register_model(AnomalyModel(ZSCORE_RULE_ID, "Z-score anomaly", "z_max", "z_max"))
-register_model(AnomalyModel(IFOREST_RULE_ID, "Isolation Forest anomaly", "anomaly_score",
-                            "anomaly_score"))
+register_model(
+    AnomalyModel(IFOREST_RULE_ID, "Isolation Forest anomaly", "anomaly_score", "anomaly_score")
+)
 
 
 # ---------------------------------------------------------------------------
@@ -132,8 +133,14 @@ def _utc(value: Any) -> datetime:
     return result
 
 
-def _describe(model: AnomalyModel, row: pd.Series[Any], start: datetime, end: datetime,
-              dataset: str | None, features: list[str]) -> str:
+def _describe(
+    model: AnomalyModel,
+    row: pd.Series[Any],
+    start: datetime,
+    end: datetime,
+    dataset: str | None,
+    features: list[str],
+) -> str:
     """One readable sentence: model, window, score, top feature, then the evidence values."""
     where = f" ({dataset})" if dataset else ""
     text = (
@@ -146,8 +153,9 @@ def _describe(model: AnomalyModel, row: pd.Series[Any], start: datetime, end: da
     return f"{text} Features: {', '.join(values)}." if values else text
 
 
-def _mitre_for(mitre: MitreTechnique | Mapping[str, MitreTechnique] | None,
-               top_feature: str) -> MitreTechnique | None:
+def _mitre_for(
+    mitre: MitreTechnique | Mapping[str, MitreTechnique] | None, top_feature: str
+) -> MitreTechnique | None:
     """A fixed mapping, or one looked up by top_feature (None when it is not listed)."""
     if isinstance(mitre, Mapping):
         return mitre.get(top_feature)
@@ -256,19 +264,30 @@ def _build_one(
         start = _utc(row["window_start"])
         risk = float(row["risk_score"])
     except (ValueError, TypeError):
-        logger.warning("%s: skipping a row with an invalid IP, window or score: %s",
-                       model.rule_id, row.to_dict())
+        logger.warning(
+            "%s: skipping a row with an invalid IP, window or score: %s",
+            model.rule_id,
+            row.to_dict(),
+        )
         return None
     if not math.isfinite(risk):
-        logger.warning("%s: skipping %s %s, the risk score is not a number",
-                       model.rule_id, source_ip, start.isoformat())
+        logger.warning(
+            "%s: skipping %s %s, the risk score is not a number",
+            model.rule_id,
+            source_ip,
+            start.isoformat(),
+        )
         return None
 
     end = start + length.to_pytimedelta()
     matched = _window_events(by_ip.get(source_ip, []), start, end)
     if not matched:
-        logger.warning("%s: skipping %s %s, no event found in the window",
-                       model.rule_id, source_ip, start.isoformat())
+        logger.warning(
+            "%s: skipping %s %s, no event found in the window",
+            model.rule_id,
+            source_ip,
+            start.isoformat(),
+        )
         return None
 
     return Alert(

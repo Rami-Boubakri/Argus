@@ -17,27 +17,42 @@ BRUTE = MitreTechnique("TA0006", "Credential Access", "T1110", "Brute Force")
 
 
 def make_event(**kw):
-    base = dict(timestamp=T0, dataset="system.auth", action="ssh_login",
-                original="Failed password for root from 10.0.2.5 port 51234 ssh2",
-                category=["authentication"], type=["start"], outcome="failure",
-                source_ip="10.0.2.5", source_port=51234, user_name="root")
+    base = dict(
+        timestamp=T0,
+        dataset="system.auth",
+        action="ssh_login",
+        original="Failed password for root from 10.0.2.5 port 51234 ssh2",
+        category=["authentication"],
+        type=["start"],
+        outcome="failure",
+        source_ip="10.0.2.5",
+        source_port=51234,
+        user_name="root",
+    )
     base.update(kw)
     return Event(**base)
 
 
 def make_alert(**kw):
-    base = dict(rule_id="SL-001", rule_name="SSH brute force",
-                rule_description=">=10 failed logins in 60s", ruleset="argus-auth",
-                mitre=BRUTE, score=73,
-                events=[make_event(), make_event(timestamp=T0 + timedelta(seconds=30))],
-                source_ip="10.0.2.5", user_name="root")
+    base = dict(
+        rule_id="SL-001",
+        rule_name="SSH brute force",
+        rule_description=">=10 failed logins in 60s",
+        ruleset="argus-auth",
+        mitre=BRUTE,
+        score=73,
+        events=[make_event(), make_event(timestamp=T0 + timedelta(seconds=30))],
+        source_ip="10.0.2.5",
+        user_name="root",
+    )
     base.update(kw)
     return Alert(**base)
 
 
 def test_event_coerces_and_normalizes():
-    e = make_event(source_ip=" 2001:DB8::1 ", http_method="get",
-                   category=["authentication", "authentication"])
+    e = make_event(
+        source_ip=" 2001:DB8::1 ", http_method="get", category=["authentication", "authentication"]
+    )
     assert e.outcome is Outcome.FAILURE
     assert e.source_ip == "2001:db8::1"
     assert e.http_method == "GET"
@@ -47,21 +62,24 @@ def test_event_coerces_and_normalizes():
     assert ecs["source"]["port"] == 51234
 
 
-@pytest.mark.parametrize("kw, field_name", [
-    ({"timestamp": datetime(2026, 1, 1)}, "timestamp"),
-    ({"timestamp": "2026-01-01"}, "timestamp"),
-    ({"dataset": "  "}, "dataset"),
-    ({"action": None}, "action"),
-    ({"source_ip": "999.1.1.1"}, "source_ip"),
-    ({"source_port": 70000}, "source_port"),
-    ({"source_port": True}, "source_port"),
-    ({"http_status_code": 42}, "http_status_code"),
-    ({"process_pid": -1}, "process_pid"),
-    ({"category": ["login"]}, "category"),
-    ({"type": "start"}, "type"),
-    ({"outcome": "maybe"}, "outcome"),
-    ({"user_name": 5}, "user_name"),
-])
+@pytest.mark.parametrize(
+    "kw, field_name",
+    [
+        ({"timestamp": datetime(2026, 1, 1)}, "timestamp"),
+        ({"timestamp": "2026-01-01"}, "timestamp"),
+        ({"dataset": "  "}, "dataset"),
+        ({"action": None}, "action"),
+        ({"source_ip": "999.1.1.1"}, "source_ip"),
+        ({"source_port": 70000}, "source_port"),
+        ({"source_port": True}, "source_port"),
+        ({"http_status_code": 42}, "http_status_code"),
+        ({"process_pid": -1}, "process_pid"),
+        ({"category": ["login"]}, "category"),
+        ({"type": "start"}, "type"),
+        ({"outcome": "maybe"}, "outcome"),
+        ({"user_name": 5}, "user_name"),
+    ],
+)
 def test_event_rejects_bad_data(kw, field_name):
     with pytest.raises(SchemaError) as exc:
         make_event(**kw)
@@ -73,9 +91,17 @@ def test_schema_error_is_value_error():
         make_event(source_ip="nope")
 
 
-@pytest.mark.parametrize("score, sev", [(0, Severity.LOW), (39, Severity.LOW),
-                                        (40, Severity.MEDIUM), (70, Severity.HIGH),
-                                        (90, Severity.CRITICAL), (100, Severity.CRITICAL)])
+@pytest.mark.parametrize(
+    "score, sev",
+    [
+        (0, Severity.LOW),
+        (39, Severity.LOW),
+        (40, Severity.MEDIUM),
+        (70, Severity.HIGH),
+        (90, Severity.CRITICAL),
+        (100, Severity.CRITICAL),
+    ],
+)
 def test_severity_bands(score, sev):
     assert Severity.from_score(score) is sev
 
@@ -112,15 +138,18 @@ def test_dedup_key_stable_and_distinct():
     assert make_alert().dedup_key != make_alert(source_ip="10.0.2.6").dedup_key
 
 
-@pytest.mark.parametrize("kw, field_name", [
-    ({"events": []}, "events"),
-    ({"events": ["not an event"]}, "events"),
-    ({"score": 150}, "score"),
-    ({"mitre": None}, "mitre"),
-    ({"detection_type": "magic"}, "detection_type"),
-    ({"geo_country_iso": "TUN"}, "geo_country_iso"),
-    ({"rule_id": ""}, "rule_id"),
-])
+@pytest.mark.parametrize(
+    "kw, field_name",
+    [
+        ({"events": []}, "events"),
+        ({"events": ["not an event"]}, "events"),
+        ({"score": 150}, "score"),
+        ({"mitre": None}, "mitre"),
+        ({"detection_type": "magic"}, "detection_type"),
+        ({"geo_country_iso": "TUN"}, "geo_country_iso"),
+        ({"rule_id": ""}, "rule_id"),
+    ],
+)
 def test_alert_rejects_bad_data(kw, field_name):
     with pytest.raises(SchemaError) as exc:
         make_alert(**kw)
@@ -143,8 +172,14 @@ def test_event_roundtrip_json():
 def test_event_from_ecs_missing_optional_fields_ok():
     data = {
         "@timestamp": "2026-11-14T10:00:00Z",
-        "event": {"dataset": "system.auth", "action": "ssh_login", "original": "raw",
-                  "category": ["authentication"], "type": ["start"], "outcome": "failure"},
+        "event": {
+            "dataset": "system.auth",
+            "action": "ssh_login",
+            "original": "raw",
+            "category": ["authentication"],
+            "type": ["start"],
+            "outcome": "failure",
+        },
     }
     e = Event.from_ecs(data)
     assert e.source_ip is None
@@ -153,8 +188,12 @@ def test_event_from_ecs_missing_optional_fields_ok():
 
 @pytest.mark.parametrize(
     "bad",
-    ["not json", "[]", '{"@timestamp": "yesterday"}',
-     '{"@timestamp": "2026-11-14T10:00:00Z"}'],  # no dataset/action
+    [
+        "not json",
+        "[]",
+        '{"@timestamp": "yesterday"}',
+        '{"@timestamp": "2026-11-14T10:00:00Z"}',
+    ],  # no dataset/action
 )
 def test_event_from_json_rejects_bad(bad):
     with pytest.raises(SchemaError):

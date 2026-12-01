@@ -32,6 +32,7 @@ __all__ = [
 # ERRORS
 # ---------------------------------------------------------
 
+
 class SchemaError(ValueError):
     """Raised when an Event or Alert contains invalid data."""
 
@@ -44,6 +45,7 @@ class SchemaError(ValueError):
 # ---------------------------------------------------------
 # ENUMS
 # ---------------------------------------------------------
+
 
 class Outcome(StrEnum):
     SUCCESS = "success"
@@ -75,17 +77,51 @@ class DetectionType(StrEnum):
 
 
 # Allowed values from the ECS 8.x specification.
-ECS_CATEGORIES = frozenset({
-    "api", "authentication", "configuration", "database", "driver", "email",
-    "file", "host", "iam", "intrusion_detection", "library", "malware",
-    "network", "package", "process", "registry", "session", "threat",
-    "vulnerability", "web",
-})
-ECS_TYPES = frozenset({
-    "access", "admin", "allowed", "change", "connection", "creation",
-    "deletion", "denied", "end", "error", "group", "indicator", "info",
-    "installation", "protocol", "start", "user",
-})
+ECS_CATEGORIES = frozenset(
+    {
+        "api",
+        "authentication",
+        "configuration",
+        "database",
+        "driver",
+        "email",
+        "file",
+        "host",
+        "iam",
+        "intrusion_detection",
+        "library",
+        "malware",
+        "network",
+        "package",
+        "process",
+        "registry",
+        "session",
+        "threat",
+        "vulnerability",
+        "web",
+    }
+)
+ECS_TYPES = frozenset(
+    {
+        "access",
+        "admin",
+        "allowed",
+        "change",
+        "connection",
+        "creation",
+        "deletion",
+        "denied",
+        "end",
+        "error",
+        "group",
+        "indicator",
+        "info",
+        "installation",
+        "protocol",
+        "start",
+        "user",
+    }
+)
 
 _TACTIC_RE = re.compile(r"^TA\d{4}$")
 _TECHNIQUE_RE = re.compile(r"^T\d{4}(\.\d{3})?$")
@@ -94,6 +130,7 @@ _TECHNIQUE_RE = re.compile(r"^T\d{4}(\.\d{3})?$")
 # ---------------------------------------------------------
 # VALIDATION HELPERS
 # ---------------------------------------------------------
+
 
 def _check_int(name: str, value: Any, lo: int, hi: int | None = None) -> None:
     if not isinstance(value, int) or isinstance(value, bool):
@@ -207,18 +244,20 @@ def _parse_ts(value: Any) -> datetime:
     except ValueError:
         raise SchemaError("timestamp", "is not valid ISO-8601", value) from None
 
+
 # ---------------------------------------------------------
 # EVENT MODEL
 # ---------------------------------------------------------
+
 
 @dataclass(slots=True)
 class Event:
     """One normalized log event."""
 
     timestamp: datetime
-    dataset: str          # system.auth, apache.access, syslog
-    action: str           # ssh_login, http_request, sudo ...
-    original: str         # raw log line, kept as evidence
+    dataset: str  # system.auth, apache.access, syslog
+    action: str  # ssh_login, http_request, sudo ...
+    original: str  # raw log line, kept as evidence
 
     category: list[str] = field(default_factory=list)
     type: list[str] = field(default_factory=list)
@@ -244,7 +283,6 @@ class Event:
     url_original: str | None = None
     http_status_code: int | None = None
     user_agent: str | None = None
-
 
     # ECS path -> Event field. Same pairs as to_ecs(), so from_ecs() is its exact reverse.
     # ClassVar = shared constant, not a dataclass field.
@@ -291,8 +329,16 @@ class Event:
         _check_opt_int("process_pid", self.process_pid, 0)
         _check_opt_int("http_status_code", self.http_status_code, 100, 599)
 
-        for name in ("message", "user_name", "host_hostname", "process_name",
-                     "log_level", "http_method", "url_original", "user_agent"):
+        for name in (
+            "message",
+            "user_name",
+            "host_hostname",
+            "process_name",
+            "log_level",
+            "http_method",
+            "url_original",
+            "user_agent",
+        ):
             _check_opt_str(name, getattr(self, name))
         if self.http_method is not None:
             self.http_method = self.http_method.upper()
@@ -328,7 +374,6 @@ class Event:
     def to_json(self) -> str:
         """One JSON line, ready for a .jsonl file."""
         return json.dumps(self.to_ecs(), ensure_ascii=False, separators=(",", ":"))
-
 
     @classmethod
     def from_ecs(cls, data: dict[str, Any]) -> Event:
@@ -366,6 +411,7 @@ class Event:
 # MITRE ATT&CK MODEL
 # ---------------------------------------------------------
 
+
 @dataclass(slots=True, frozen=True)
 class MitreTechnique:
     """MITRE ATT&CK tactic and technique (sub-techniques like T1110.001 allowed)."""
@@ -381,13 +427,15 @@ class MitreTechnique:
         if not _TACTIC_RE.match(self.tactic_id):
             raise SchemaError("tactic_id", "must look like TA0006", self.tactic_id)
         if not _TECHNIQUE_RE.match(self.technique_id):
-            raise SchemaError("technique_id", "must look like T1110 or T1110.001",
-                              self.technique_id)
+            raise SchemaError(
+                "technique_id", "must look like T1110 or T1110.001", self.technique_id
+            )
 
 
 # ---------------------------------------------------------
 # ALERT MODEL
 # ---------------------------------------------------------
+
 
 @dataclass(slots=True)
 class Alert:
@@ -398,8 +446,8 @@ class Alert:
     rule_description: str
     ruleset: str
     mitre: MitreTechnique | None
-    score: int                       # 0-100 risk score
-    events: list[Event]              # contributing events, at least one
+    score: int  # 0-100 risk score
+    events: list[Event]  # contributing events, at least one
 
     detection_type: DetectionType = DetectionType.RULE
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -438,10 +486,13 @@ class Alert:
         for name in ("user_name", "host_hostname", "as_org_name"):
             _check_opt_str(name, getattr(self, name))
         if self.geo_country_iso is not None:
-            if not (isinstance(self.geo_country_iso, str)
-                    and re.fullmatch(r"[A-Za-z]{2}", self.geo_country_iso)):
-                raise SchemaError("geo_country_iso", "must be a 2-letter ISO code",
-                                  self.geo_country_iso)
+            if not (
+                isinstance(self.geo_country_iso, str)
+                and re.fullmatch(r"[A-Za-z]{2}", self.geo_country_iso)
+            ):
+                raise SchemaError(
+                    "geo_country_iso", "must be a 2-letter ISO code", self.geo_country_iso
+                )
             self.geo_country_iso = self.geo_country_iso.upper()
 
     @property
@@ -505,11 +556,13 @@ class Alert:
         _set(d, "user.name", self.user_name)
         _set(d, "host.hostname", self.host_hostname)
 
-        _set(d, "related.ip", sorted({ip for e in self.events
-                                      for ip in (e.source_ip, e.destination_ip) if ip}))
+        _set(
+            d,
+            "related.ip",
+            sorted({ip for e in self.events for ip in (e.source_ip, e.destination_ip) if ip}),
+        )
         _set(d, "related.user", sorted({e.user_name for e in self.events if e.user_name}))
-        _set(d, "related.hosts", sorted({e.host_hostname for e in self.events
-                                         if e.host_hostname}))
+        _set(d, "related.hosts", sorted({e.host_hostname for e in self.events if e.host_hostname}))
 
         _set(d, "argus.severity", self.severity.value)
         _set(d, "argus.detection_type", self.detection_type.value)
