@@ -1,5 +1,6 @@
 """Unit tests for the ARGUS command-line interface."""
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -45,13 +46,15 @@ def test_detect_help() -> None:
 
     assert result.exit_code == 0
 
+    plain_output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.output)
+
     for parameter in (
         "log_directory",
         "--rules",
         "--events-output",
         "--alerts-output",
     ):
-        assert parameter in result.output
+        assert parameter in plain_output
 
 
 def test_detect_requires_log_directory() -> None:
