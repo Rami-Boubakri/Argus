@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -425,11 +426,16 @@ def test_analyze_unwritable_output(workspace: Path) -> None:
 
 
 def test_analyze_help_lists_the_options() -> None:
-    result = runner.invoke(app, ["analyze", "--help"])
+    result = runner.invoke(
+        app,
+        ["analyze", "--help"],
+        env={"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "120"},
+    )
+    plain_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
 
     assert result.exit_code == 0
     for option in ("--events", "--alerts", "--output", "--baseline"):
-        assert option in result.output
+        assert option in plain_output
 
 
 # --- FR-CLI-07: files only, separate processes -------------------------------------
