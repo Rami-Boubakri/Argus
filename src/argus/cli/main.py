@@ -5,6 +5,7 @@ from typing import Annotated
 
 import typer
 
+from argus.analytics.pipeline import run_analysis
 from argus.cli.common import (
     load_cli_config,
     require_directory,
@@ -52,6 +53,33 @@ def validate_paths(
 
         if output == Path("argus.toml").resolve():
             raise typer.BadParameter("Output must not overwrite the configuration file.")
+
+
+def validate_analyze_paths(
+    events: Path,
+    alerts: Path,
+    output: Path,
+    baseline: Path | None,
+) -> None:
+    """Require existing input files and protect them and the configuration from overwriting."""
+    inputs = [("Events", events), ("Alerts", alerts)]
+    if baseline is not None:
+        inputs.append(("Baseline", baseline))
+
+    for label, path in inputs:
+        if not path.is_file():
+            runtime_error(f"{label} file does not exist: {path}")
+
+    target = output.resolve()
+
+    if target.exists() and not target.is_file():
+        raise typer.BadParameter(f"Output path is not a file: {output}")
+
+    if any(target == path.resolve() for _, path in inputs):
+        raise typer.BadParameter(f"Output must not overwrite an input file: {output}")
+
+    if target == Path("argus.toml").resolve():
+        raise typer.BadParameter("Output must not overwrite the configuration file.")
 
 
 @app.command()
@@ -127,10 +155,69 @@ def train() -> None:
 
 
 @app.command()
-def analyze() -> None:
+def analyze(
+    events: Annotated[
+        Path,
+        typer.Option(
+            "--events",
+            help="Normalized events written by argus detect.",
+        ),
+    ] = Path("data/events.jsonl"),
+    alerts: Annotated[
+        Path,
+        typer.Option(
+            "--alerts",
+            help="Rule alerts written by argus detect.",
+        ),
+    ] = Path("data/alerts.jsonl"),
+    output: Annotated[
+        Path,
+        typer.Option(
+            "-o",
+            "--output",
+            help="Output path for the merged, deduplicated and enriched alerts.",
+        ),
+    ] = Path("data/alerts.enriched.jsonl"),
+    baseline: Annotated[
+        Path | None,
+        typer.Option(
+            "--baseline",
+            help=(
+                "Normal-only baseline events used to train the anomaly models. "
+                "Without it, the models are trained on the analysed events."
+            ),
+        ),
+    ] = None,
+) -> None:
     """Analyze normalized events and enrich detection alerts."""
-    typer.echo("The analyze command is not implemented yet.", err=True)
-    raise typer.Exit(code=1)
+    config = load_cli_config()
+
+    try:
+        validate_analyze_paths(events, alerts, output, baseline)
+
+        result = run_analysis(
+            events,
+            alerts,
+            output,
+            config,
+            baseline_path=baseline,
+        )
+
+    except (OSError, ValueError) as exc:
+        runtime_error(f"Analysis failed: {exc}")
+
+    by_rule = ", ".join(f"{rule}: {count}" for rule, count in result.alerts_by_rule().items())
+    merged = sum(item.duplicate_count for item in result.results)
+    baseline_name = str(baseline) if baseline is not None else "none (trained on the events)"
+
+    typer.echo("Analysis completed.")
+    typer.echo(f"Events loaded: {result.events}")
+    typer.echo(f"Baseline: {baseline_name}")
+    typer.echo(f"Rule alerts loaded: {result.rule_alerts}")
+    typer.echo(f"Anomaly alerts: {result.anomaly_alerts} ({by_rule})")
+    typer.echo(f"Duplicates merged: {merged}")
+    typer.echo(f"Alerts exported: {len(result.results)}")
+    typer.echo(f"Alerts output: {output}")
 
 
 @app.command()
