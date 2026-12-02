@@ -101,14 +101,110 @@ flowchart LR
 ```
 
 ## Quick start
+
+Install the project:
+
 ```bash
 git clone https://github.com/Rami-Boubakri/Argus.git
 cd Argus
 uv sync
-uv run argus detect logs/ --rules rules/ --events-output events.jsonl --alerts-output alerts.jsonl
-uv run argus analyze --events events.jsonl --alerts alerts.jsonl -o alerts.enriched.jsonl
-uv run argus report --events events.jsonl --alerts alerts.enriched.jsonl -o report.html
 ```
+
+Display the available commands:
+
+```bash
+uv run argus --help
+uv run argus detect --help
+```
+
+### Detect command
+
+The detect command runs the complete rule-based detection pipeline:
+
+1. Load the centralized configuration from `argus.toml`.
+2. Load and validate YAML detection rules.
+3. Parse raw logs into normalized ECS events.
+4. Evaluate events against the loaded rules.
+5. Export events and rule alerts as JSONL files.
+
+Run detection against the included synthetic authentication fixture:
+
+```bash
+uv run argus detect tests/fixtures/logs --rules rules/auth --events-output data/events.jsonl --alerts-output data/alerts.jsonl
+```
+
+Expected results:
+
+- 4 authentication rules loaded.
+- 6 normalized events exported.
+- 2 rule alerts generated: SL-AUTH-001 and SL-AUTH-003.
+
+The fixture contains synthetic logs and documentation-range IP addresses.
+An unsupported filename warning for `.gitkeep` may appear; this placeholder
+is skipped by the ingestion router.
+
+### Detect arguments and options
+
+| Argument or option | Description | Default |
+|---|---|---|
+| `log_directory` | Directory containing raw log files | Required |
+| `--rules` | Directory containing YAML detection rules | `rules/` |
+| `--events-output` | Normalized events JSONL file | `data/events.jsonl` |
+| `--alerts-output` | Rule alerts JSONL file | `data/alerts.jsonl` |
+
+Input directories must exist. Output paths must be distinct and must not
+overwrite the configuration file or be located inside the input directories.
+
+### Configuration and output
+
+The command uses the centralized `argus.toml` configuration, including:
+
+- `ingestion.source_timezone`: timezone for log timestamps without an
+  explicit timezone.
+- `ingestion.rejected_path`: destination for rejected log records.
+
+Set the source timezone to match the environment that generated the logs.
+Normalized event timestamps are represented in UTC.
+
+Both output files use the existing centralized ECS schema and JSONL exporter.
+Alerts reference their contributing events through event IDs, allowing the
+existing JSONL loader to reconstruct alerts for downstream analytics.
+
+Malformed log records are rejected without stopping the processing of
+valid records. Empty input directories produce empty JSONL output files.
+
+Existing output files are replaced on successful individual writes.
+The two output files are not written as a single atomic transaction.
+
+### CLI implementation status
+
+| Command | Status |
+|---|---|
+| `detect` | Implemented |
+| `train` | Placeholder |
+| `analyze` | Placeholder |
+| `report` | Placeholder |
+
+The remaining commands will be implemented in their respective Jira stories.
+The pipeline diagram above represents the intended complete architecture.
+
+### CLI validation
+
+Run the CLI unit and integration tests:
+
+```bash
+uv run pytest tests/unit/cli tests/integration/test_detect_cli.py --no-cov
+```
+
+The tests cover command registration, arguments, path validation,
+pipeline orchestration, malformed records, empty inputs, default options,
+JSONL serialization and alert event references.
+
+The detect command has also been validated against existing Ubuntu lab
+captures containing SSH authentication, Apache access and syslog records.
+Positive rule detection is covered by synthetic fixtures.
+
+Standardized runtime error handling and exit codes are tracked in ARG-35.
 
 ## Development
 ```bash
