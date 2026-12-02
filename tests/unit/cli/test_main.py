@@ -83,7 +83,7 @@ def test_detect_requires_log_directory() -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["train", "analyze", "report"],
+    ["train", "report"],
 )
 def test_future_command_placeholder(command: str) -> None:
     result = runner.invoke(main.app, [command])
