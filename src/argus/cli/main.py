@@ -5,7 +5,11 @@ from typing import Annotated
 
 import typer
 
-from argus.config import load_config
+from argus.cli.common import (
+    load_cli_config,
+    require_directory,
+    runtime_error,
+)
 from argus.detection.rule_engine import evaluate_rules
 from argus.detection.rule_loader import load_rules
 from argus.export.jsonl import write_alerts, write_events
@@ -27,11 +31,8 @@ def validate_paths(
     rejected_path: Path,
 ) -> None:
     """Validate input directories and protect input files from overwriting."""
-    if not log_directory.is_dir():
-        raise typer.BadParameter(f"Log directory does not exist: {log_directory}")
-
-    if not rules.is_dir():
-        raise typer.BadParameter(f"Rules directory does not exist: {rules}")
+    require_directory(log_directory, "Log")
+    require_directory(rules, "Rules")
 
     output_paths = (
         events_output.resolve(),
@@ -61,41 +62,54 @@ def detect(
     ],
     rules: Annotated[
         Path,
-        typer.Option("--rules", help="Directory containing YAML detection rules."),
+        typer.Option(
+            "--rules",
+            help="Directory containing YAML detection rules.",
+        ),
     ] = Path("rules"),
     events_output: Annotated[
         Path,
-        typer.Option("--events-output", help="Output path for normalized events."),
+        typer.Option(
+            "--events-output",
+            help="Output path for normalized events.",
+        ),
     ] = Path("data/events.jsonl"),
     alerts_output: Annotated[
         Path,
-        typer.Option("--alerts-output", help="Output path for rule alerts."),
+        typer.Option(
+            "--alerts-output",
+            help="Output path for rule alerts.",
+        ),
     ] = Path("data/alerts.jsonl"),
 ) -> None:
     """Parse raw logs, evaluate detection rules and export JSONL results."""
-    config = load_config()
+    config = load_cli_config()
     rejected_path = Path(config.ingestion.rejected_path)
 
-    validate_paths(
-        log_directory,
-        rules,
-        events_output,
-        alerts_output,
-        rejected_path,
-    )
+    try:
+        validate_paths(
+            log_directory,
+            rules,
+            events_output,
+            alerts_output,
+            rejected_path,
+        )
 
-    loaded_rules = load_rules(rules)
+        loaded_rules = load_rules(rules)
 
-    events = parse_directory(
-        log_directory,
-        source_timezone=config.ingestion.source_timezone,
-        rejected_path=rejected_path,
-    )
+        events = parse_directory(
+            log_directory,
+            source_timezone=config.ingestion.source_timezone,
+            rejected_path=rejected_path,
+        )
 
-    alerts = evaluate_rules(events, loaded_rules)
+        alerts = evaluate_rules(events, loaded_rules)
 
-    event_count = write_events(events_output, events)
-    alert_count = write_alerts(alerts_output, alerts)
+        event_count = write_events(events_output, events)
+        alert_count = write_alerts(alerts_output, alerts)
+
+    except (OSError, ValueError) as exc:
+        runtime_error(f"Detection failed: {exc}")
 
     typer.echo("Detection completed.")
     typer.echo(f"Rules loaded: {len(loaded_rules)}")
