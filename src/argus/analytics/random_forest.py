@@ -19,8 +19,13 @@ What it does, in order:
        checks that the feature list equals the current features, reads the model bytes once,
        checks their SHA-256 against the metadata and only then unpickles them. Any problem
        -> a warning and ``None``, so analyze skips the classifier and keeps running.
-    4. ``attack_probability``: the probability of the attack class for each window, the
-       input ARG-46 turns into flags, risk scores and AN-RF alerts.
+    4. ``attack_probability``: the probability p of the attack class for each window.
+    5. ``detect`` (ARG-46): keep the windows with p >= ``threshold`` (default 0.5), add
+       ``risk_score = min(100, round(50 + 100 x (p - 0.5)))`` and the model's ``top_feature``
+       (highest ``feature_importances_``). The table has the shape of ``zscore.detect()`` /
+       ``iforest.detect()``, so ``alert_builder.build_anomaly_alerts`` turns it into AN-RF
+       alerts (``detection_type = anomaly``, OI-11) and ``pipeline.analyze`` sends them
+       through deduplication and GeoIP enrichment with the other alerts.
 
 Why the checksum matters (NFR-SEC-12, threat T-14):
     joblib files are pickles: loading one can run arbitrary code. A model is therefore only
@@ -30,11 +35,12 @@ Why the checksum matters (NFR-SEC-12, threat T-14):
     The checksum detects a changed or corrupted model; it is not a signature, so whoever can
     rewrite both files of ``model_dir`` can still replace the model. Keep ``models/`` local.
 
-Agreed rules (spec FR-ANA-16, FR-ANA-19, FR-ANA-20, NFR-SEC-12, NFR-REL-03; plan AT-23):
+Agreed rules (spec FR-ANA-16, FR-ANA-19..22, NFR-SEC-12, NFR-REL-03; plan AT-09, AT-23):
     * one model per log source (auth, web), trained only on the training period
     * same data + same settings -> identical predictions (fixed seed, single-threaded)
     * fewer than ``min_windows`` training windows or one class only -> no model, a warning
     * load only when the SHA-256 and the feature list match; otherwise warn and skip
+    * flag p >= threshold (default 0.5); risk 50 at p = 0.5, 75 at p = 0.75, 100 at p = 1.0
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ import importlib.metadata
 import io
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -61,13 +68,16 @@ import pandas as pd
 import sklearn
 from sklearn.ensemble import RandomForestClassifier
 
-from argus.analytics.features import AUTH_FEATURES, WEB_FEATURES
+from argus.analytics.features import AUTH_FEATURES, KEY_COLUMNS, WEB_FEATURES
 from argus.analytics.labeling import ATTACK, LABEL_COLUMN, NORMAL, ChronologicalSplit
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "CLASS_WEIGHT",
+    "DEFAULT_MODEL_DIR",
+    "DEFAULT_THRESHOLD",
+    "PROBABILITY_COLUMN",
     "ClassWeight",
     "METADATA_VERSION",
     "MIN_TRAIN_WINDOWS",
@@ -81,14 +91,18 @@ __all__ = [
     "SavedModel",
     "attack_probability",
     "build_metadata",
+    "check_threshold",
+    "detect",
     "feature_matrix",
     "load_model",
     "model_paths",
     "read_metadata",
+    "risk_score",
     "save_model",
     "sha256_bytes",
     "sha256_file",
     "train_and_save",
+    "top_feature",
     "train_model",
 ]
 
@@ -100,6 +114,9 @@ RANDOM_STATE = 42  # agreed seed: same data -> same trees -> same predictions (N
 CLASS_WEIGHT: ClassWeight = "balanced"  # attack windows are rare: weigh both classes equally
 MIN_TRAIN_WINDOWS = 30  # same minimum as Z-score and Isolation Forest (FR-ANA-19)
 METADATA_VERSION = 1  # bump when the metadata layout changes; older files are rejected
+DEFAULT_THRESHOLD = 0.5  # flag a window when p >= this probability (FR-ANA-21)
+DEFAULT_MODEL_DIR = "models"  # agreed default model directory (spec 4.4, FR-ANA-20)
+PROBABILITY_COLUMN = "attack_probability"  # the raw model score column of detect()
 
 _CLASS_WEIGHTS: tuple[ClassWeight, ...] = ("balanced", "balanced_subsample", None)
 
@@ -376,14 +393,91 @@ def train_model(
 def attack_probability(model: RandomForestModel, windows: pd.DataFrame) -> np.ndarray:
     """The probability p of the attack class (label 1) for each window, between 0 and 1.
 
-    ``windows`` is a feature table of the model's log source. ARG-46 flags a window when p
-    reaches the configured threshold and maps p to the risk score. No window -> empty array.
+    ``windows`` is a feature table of the model's log source. ``detect`` flags a window when
+    p reaches the configured threshold and maps p to the risk score. No window -> empty array.
     """
     if windows.empty:
         return np.zeros(0, dtype=float)
     proba = model.classifier.predict_proba(feature_matrix(windows, model.features))
     attack_column = list(model.classifier.classes_).index(ATTACK)
     return np.asarray(proba[:, attack_column], dtype=float)
+
+
+# ---------------------------------------------------------------------------
+# CLASSIFICATION: flags, risk score and top feature (ARG-46, FR-ANA-21)
+# ---------------------------------------------------------------------------
+def check_threshold(threshold: float) -> float:
+    """Return ``threshold`` as a float if it is a probability in (0, 1], else ``ValueError``.
+
+    0 is refused because it would flag every window, even those with p = 0.
+    """
+    if isinstance(threshold, bool) or not isinstance(threshold, int | float):
+        raise ValueError(f"threshold must be a number, got {threshold!r}")
+    if not math.isfinite(threshold):
+        raise ValueError(f"threshold must be a finite number, got {threshold!r}")
+    if not 0 < threshold <= 1:
+        raise ValueError(f"threshold must be in (0, 1], got {threshold!r}")
+    return float(threshold)
+
+
+def risk_score(probability: float) -> int:
+    """Map the attack probability p to the 0-100 risk score (FR-ANA-21).
+
+    ``min(100, round(50 + 100 x (p - 0.5)))``: 50 at p = 0.5 (the default threshold,
+    "medium"), 75 at p = 0.75 and 100 at p = 1.0. ``round`` is Python's rounding (half to
+    even), so the result is stable on every machine. A value outside [0, 1] or NaN is a
+    ``ValueError``: ``predict_proba`` never returns one.
+    """
+    p = float(probability)
+    if not 0.0 <= p <= 1.0:  # also False for NaN
+        raise ValueError(f"probability must be between 0 and 1, got {probability!r}")
+    return int(min(100, round(50 + 100 * (p - 0.5))))
+
+
+def top_feature(model: RandomForestModel) -> str:
+    """The feature with the highest ``feature_importances_`` value (FR-ANA-21).
+
+    The importances belong to the trained forest, not to one window, so every AN-RF alert
+    of a model names the same top feature. On a tie the first feature in the model's
+    feature order wins (``numpy.argmax``), so the answer never changes between runs.
+    """
+    importances = np.asarray(model.classifier.feature_importances_, dtype=float)
+    return model.features[int(np.argmax(importances))]
+
+
+def detect(
+    windows: pd.DataFrame,
+    model: RandomForestModel | None,
+    threshold: float = DEFAULT_THRESHOLD,
+) -> pd.DataFrame:
+    """Return the windows classified as attack, most probable first, with a risk score.
+
+    A window is flagged when its attack probability p is at least ``threshold`` (default
+    0.5, FR-ANA-21). Output columns: ``source_ip``, ``window_start``,
+    ``attack_probability``, ``top_feature``, ``risk_score``, then every feature value of
+    the model (the evidence). Same shape as ``zscore.detect()`` and ``iforest.detect()``,
+    so ``alert_builder.build_anomaly_alerts(hits, events, RULE_ID)`` builds the AN-RF
+    alerts. ``model=None`` (no valid model, see ``load_model``) or no window gives an
+    empty table. A bad ``threshold`` raises ``ValueError`` (``check_threshold``), and a
+    missing feature column too (``feature_matrix``). The input table is never modified.
+    """
+    cut = check_threshold(threshold)
+    columns = [*KEY_COLUMNS, PROBABILITY_COLUMN, "top_feature", "risk_score"]
+    if model is None:
+        return pd.DataFrame(columns=columns)
+    if windows.empty:
+        return pd.DataFrame(columns=[*columns, *model.features])
+
+    scored = windows.copy()
+    scored[PROBABILITY_COLUMN] = attack_probability(model, windows)
+    hits = scored[scored[PROBABILITY_COLUMN] >= cut].copy()
+    hits["top_feature"] = top_feature(model)
+    hits["risk_score"] = [risk_score(p) for p in hits[PROBABILITY_COLUMN]]
+    return (
+        hits[[*columns, *model.features]]
+        .sort_values(PROBABILITY_COLUMN, ascending=False, kind="stable")
+        .reset_index(drop=True)
+    )
 
 
 # ---------------------------------------------------------------------------

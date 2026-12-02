@@ -1,4 +1,4 @@
-"""The ``argus analyze`` pipeline: anomaly detection, merge, dedup and GeoIP (ARG-43).
+"""The ``argus analyze`` pipeline: anomaly detection, merge, dedup and GeoIP (ARG-43, ARG-46).
 
 ``argus detect`` writes the parsed events and the rule alerts. This module is the
 second, independent step (FR-CLI-07). It only reads files and only writes one file:
@@ -7,7 +7,9 @@ second, independent step (FR-CLI-07). It only reads files and only writes one fi
         -> per-IP, per-window features (auth and web separately)
         -> Z-score and Isolation Forest, TRAINED on baseline windows,
            APPLIED to the windows of events.jsonl (FR-ANA-05)
-        -> anomaly alerts (AN-ZSCORE, AN-IFOREST)
+        -> Random Forest, TRAINED by ``argus train``, LOADED from ``model_dir`` only
+           after its SHA-256 and feature list are verified, APPLIED to the same windows
+        -> anomaly alerts (AN-ZSCORE, AN-IFOREST, AN-RF)
     alerts.jsonl  (rule alerts, re-attached to their events)
         -> rule alerts + anomaly alerts                        (FR-ANA-15)
         -> deduplication ([detection] dedup_minutes)            (FR-DED-04)
@@ -28,6 +30,13 @@ Every parameter comes from ``ArgusConfig`` (FR-ANA-13, FR-CLI-06): the window si
 threshold and minimum windows (``[analytics.zscore]``), the Isolation Forest
 contamination, minimum windows, number of trees and seed (``[analytics.iforest]``),
 the anomaly MITRE map (``[analytics.mitre]``) and the GeoIP database paths.
+
+The Random Forest (ARG-46, FR-ANA-20..22) is not trained here: ``argus train`` writes
+``rf_auth.joblib`` / ``rf_web.joblib`` and their metadata into ``model_dir``. Until the
+``[analytics.random_forest]`` section exists (ARG-42, OI-12), ``model_dir`` and the
+probability threshold are keyword arguments whose defaults are the agreed values
+(``models`` and 0.5). A missing, modified or incompatible model only skips that source's
+classifier with a warning (FR-ANA-19); the output file is still written.
 
 Output format: one ``Alert.to_ecs()`` object per line, plus
 ``argus.duplicate_count`` (FR-DED-03), the number of alerts merged into that one.
@@ -50,7 +59,7 @@ from typing import Any
 
 import pandas as pd
 
-from argus.analytics import iforest, zscore
+from argus.analytics import iforest, random_forest, zscore
 from argus.analytics.alert_builder import build_anomaly_alerts
 from argus.analytics.dedup import DedupResult, dedup_alerts
 from argus.analytics.features import (
@@ -74,6 +83,7 @@ __all__ = [
     "ModelRun",
     "analyze",
     "build_windows",
+    "classify_random_forest",
     "dedup_window",
     "deduplicate",
     "detect_anomalies",
@@ -109,11 +119,11 @@ SOURCES: tuple[DataSource, ...] = (
 class ModelRun:
     """What one model did on one data source (for the CLI summary and the tests)."""
 
-    rule_id: str  # AN-ZSCORE or AN-IFOREST
+    rule_id: str  # AN-ZSCORE, AN-IFOREST or AN-RF
     source: str  # auth or web
-    training_windows: int  # baseline windows the model was fitted on
+    training_windows: int  # baseline windows (AN-RF: training windows of the metadata)
     scored_windows: int  # windows of the events file that were scored
-    trained: bool  # False = skipped (too few windows or no usable feature)
+    trained: bool  # False = skipped (too few windows, no usable feature or no valid model)
     alerts: int  # anomaly alerts built from the flagged windows
 
 
@@ -225,7 +235,8 @@ def detect_anomalies(
     the windows of ``events`` are only scored (FR-ANA-05). A model with too few
     baseline windows is skipped with a warning and yields no alert (FR-ANA-12).
     Returns the anomaly alerts (Z-score first, then Isolation Forest, auth before
-    web) and one ``ModelRun`` per model and data source.
+    web) and one ``ModelRun`` per model and data source. The supervised Random Forest
+    is a separate step, ``classify_random_forest``, because it is never trained here.
     """
     window = window_length(config)
     baseline_windows = build_windows(baseline_events, window)
@@ -257,6 +268,86 @@ def detect_anomalies(
                     alerts=len(built),
                 )
             )
+    return alerts, runs
+
+
+# ---------------------------------------------------------------------------
+# RANDOM FOREST: load the verified model, classify the events' windows (ARG-46)
+# ---------------------------------------------------------------------------
+def _training_windows(model: random_forest.RandomForestModel) -> int:
+    """Number of training windows recorded in the model metadata (0 when absent)."""
+    count = model.split.get("train_windows")
+    return count if type(count) is int else 0
+
+
+def _check_window(model: random_forest.RandomForestModel, config: ArgusConfig) -> None:
+    """Warn when the model was trained on another window length than analyze uses.
+
+    The feature counts of a 10-minute window are not comparable with those of a
+    5-minute window, so the probabilities of such a model are unreliable. This is a
+    warning, not a rejection: FR-ANA-20 only rejects a changed feature list.
+    """
+    trained = model.split.get("window_seconds")
+    current = config.detection.window_minutes * 60
+    if trained != current:
+        logger.warning(
+            "Random Forest (%s) was trained on %s-second windows, analyze uses %d-second "
+            "windows ([detection] window_minutes): its probabilities may be unreliable",
+            model.source,
+            trained,
+            current,
+        )
+
+
+def classify_random_forest(
+    events: Sequence[Event],
+    config: ArgusConfig,
+    *,
+    model_dir: str | Path = random_forest.DEFAULT_MODEL_DIR,
+    threshold: float = random_forest.DEFAULT_THRESHOLD,
+) -> tuple[list[Alert], list[ModelRun]]:
+    """Classify the windows of ``events`` with the Random Forest of each source (FR-ANA-21/22).
+
+    For each source the model is opened with ``random_forest.load_model(model_dir, source,
+    features)``, which unpickles nothing before the feature list and the SHA-256 match
+    (NFR-SEC-12). No valid model -> that source is skipped with a warning and its
+    ``ModelRun.trained`` is False (FR-ANA-19). Windows with an attack probability
+    >= ``threshold`` become AN-RF alerts through ``build_anomaly_alerts``
+    (detection_type = anomaly, OI-11), with the same window length, dataset filter and
+    MITRE map as the other anomaly alerts. A bad threshold raises ``ValueError`` before
+    any file is read. Returns the AN-RF alerts (auth before web) and one ``ModelRun`` per
+    source.
+    """
+    random_forest.check_threshold(threshold)
+    window = window_length(config)
+    windows = build_windows(events, window)
+    alerts: list[Alert] = []
+    runs: list[ModelRun] = []
+    for source in SOURCES:
+        target = windows[source.name]
+        model = random_forest.load_model(model_dir, source.name, source.features)
+        if model is not None:
+            _check_window(model, config)
+        hits = random_forest.detect(target, model, threshold)
+        built = build_anomaly_alerts(
+            hits,
+            events,
+            random_forest.RULE_ID,
+            window=window,
+            dataset=source.dataset,
+            mitre=config.analytics.mitre,
+        )
+        alerts.extend(built)
+        runs.append(
+            ModelRun(
+                rule_id=random_forest.RULE_ID,
+                source=source.name,
+                training_windows=0 if model is None else _training_windows(model),
+                scored_windows=len(target),
+                trained=model is not None,
+                alerts=len(built),
+            )
+        )
     return alerts, runs
 
 
@@ -307,11 +398,16 @@ def analyze(
     enricher: GeoIPEnricher,
     *,
     baseline_events: Sequence[Event] | None = None,
+    model_dir: str | Path = random_forest.DEFAULT_MODEL_DIR,
+    rf_threshold: float = random_forest.DEFAULT_THRESHOLD,
 ) -> AnalysisReport:
-    """Run the pipeline in memory: anomalies, merge, dedup, then GeoIP (in that order).
+    """Run the pipeline in memory: anomalies, AN-RF, merge, dedup, then GeoIP (in that order).
 
     ``baseline_events=None`` uses ``events`` as the baseline (see the module docstring).
+    ``model_dir`` / ``rf_threshold`` are where the Random Forest models are loaded from and
+    the attack probability that flags a window (FR-ANA-21).
     """
+    random_forest.check_threshold(rf_threshold)  # a bad threshold fails before any work
     baseline_is_events = baseline_events is None
     if baseline_events is None:
         logger.warning(
@@ -321,6 +417,11 @@ def analyze(
         baseline_events = events
 
     anomaly_alerts, runs = detect_anomalies(baseline_events, events, config)
+    rf_alerts, rf_runs = classify_random_forest(
+        events, config, model_dir=model_dir, threshold=rf_threshold
+    )
+    anomaly_alerts += rf_alerts
+    runs += rf_runs
     merged = merge_alerts(rule_alerts, anomaly_alerts)
     results = enrich_results(deduplicate(merged, config), enricher)
     return AnalysisReport(
@@ -342,6 +443,8 @@ def run_analysis(
     *,
     baseline_path: Path | None = None,
     enricher: GeoIPEnricher | None = None,
+    model_dir: str | Path = random_forest.DEFAULT_MODEL_DIR,
+    rf_threshold: float = random_forest.DEFAULT_THRESHOLD,
 ) -> AnalysisReport:
     """Read the named files, run ``analyze()`` and write ``output_path``.
 
@@ -354,9 +457,25 @@ def run_analysis(
 
     if enricher is None:
         with GeoIPEnricher.from_config(config.geoip) as opened:
-            report = analyze(events, rule_alerts, config, opened, baseline_events=baseline)
+            report = analyze(
+                events,
+                rule_alerts,
+                config,
+                opened,
+                baseline_events=baseline,
+                model_dir=model_dir,
+                rf_threshold=rf_threshold,
+            )
     else:
-        report = analyze(events, rule_alerts, config, enricher, baseline_events=baseline)
+        report = analyze(
+            events,
+            rule_alerts,
+            config,
+            enricher,
+            baseline_events=baseline,
+            model_dir=model_dir,
+            rf_threshold=rf_threshold,
+        )
 
     write_enriched(output_path, report.results)
     return report

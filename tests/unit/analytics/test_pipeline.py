@@ -1,4 +1,4 @@
-"""Unit tests for argus.analytics.pipeline (the argus analyze pipeline, ARG-43)."""
+"""Unit tests for argus.analytics.pipeline (the argus analyze pipeline, ARG-43 and ARG-46)."""
 
 from __future__ import annotations
 
@@ -16,15 +16,17 @@ import geoip2.models
 import pandas as pd
 import pytest
 
-from argus.analytics import iforest, pipeline, zscore
+from argus.analytics import iforest, pipeline, random_forest, zscore
 from argus.analytics.dedup import DedupResult
 from argus.analytics.geoip import GeoIPEnricher
+from argus.analytics.labeling import build_training_set
 from argus.analytics.pipeline import (
     SOURCES,
     AnalysisReport,
     ModelRun,
     analyze,
     build_windows,
+    classify_random_forest,
     dedup_window,
     deduplicate,
     detect_anomalies,
@@ -209,6 +211,12 @@ def flagged(alerts: list[Alert], rule_id: str) -> set[str]:
 
 def runs_of(runs: list[ModelRun], rule_id: str) -> list[ModelRun]:
     return [run for run in runs if run.rule_id == rule_id]
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every test in its own folder, so a local ``models/`` never reaches analyze."""
+    monkeypatch.chdir(tmp_path)
 
 
 # --- configuration helpers -----------------------------------------------------------
@@ -583,7 +591,11 @@ def test_analyze_of_nothing_gives_an_empty_report() -> None:
 
     assert report.results == ()
     assert report.anomaly_alerts == 0
-    assert report.alerts_by_rule() == {zscore.RULE_ID: 0, iforest.RULE_ID: 0}
+    assert report.alerts_by_rule() == {
+        zscore.RULE_ID: 0,
+        iforest.RULE_ID: 0,
+        random_forest.RULE_ID: 0,
+    }
 
 
 def test_alerts_by_rule_adds_up_both_sources() -> None:
@@ -725,3 +737,301 @@ def test_run_analysis_is_deterministic(tmp_path: Path) -> None:
 
 def test_module_exports_its_public_api() -> None:
     assert set(pipeline.__all__) <= set(dir(pipeline))
+
+
+# --- Random Forest: verified models from model_dir, AN-RF alerts (ARG-46) ---------
+RF_ATTACK_WINDOWS = (5, 12, 20, 33)  # three in the training period, one in the test period
+RF_FAST = random_forest.RandomForestSettings(n_estimators=20)
+
+
+def rf_training_events() -> list[Event]:
+    """Labelled lab capture: normal traffic plus brute force and web scans at known windows."""
+    events = normal_traffic(0, BASELINE_WINDOWS)
+    for w in RF_ATTACK_WINDOWS:
+        events += brute_force(w) + web_scan(w)
+    return events
+
+
+def rf_labels() -> pd.DataFrame:
+    rows = [
+        {
+            "source_ip": ip,
+            "start_utc": at(w * 5).isoformat(),
+            "end_utc": at(w * 5 + 4.99).isoformat(),
+        }
+        for w in RF_ATTACK_WINDOWS
+        for ip in (ATTACKER, SCANNER)
+    ]
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture(scope="module")
+def trained_models(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """rf_auth + rf_web written by train_and_save, as ``argus train`` (ARG-42) will do."""
+    model_dir = tmp_path_factory.mktemp("rf") / "models"
+    windows = build_windows(rf_training_events(), "5min")
+    for source in SOURCES:
+        split = build_training_set(windows[source.name], rf_labels())
+        assert random_forest.train_and_save(split, source.name, model_dir, RF_FAST) is not None
+    return model_dir
+
+
+@pytest.fixture
+def models(trained_models: Path, tmp_path: Path) -> Path:
+    """A private copy of the trained models, so a test may damage it."""
+    copy = tmp_path / "models"
+    copy.mkdir()
+    for path in trained_models.iterdir():
+        (copy / path.name).write_bytes(path.read_bytes())
+    return copy
+
+
+def rf_runs(runs: list[ModelRun] | tuple[ModelRun, ...]) -> list[ModelRun]:
+    return [run for run in runs if run.rule_id == random_forest.RULE_ID]
+
+
+def test_valid_models_flag_the_attack_windows_as_an_rf(models: Path) -> None:
+    """FR-ANA-21/22, AT-23: synthetic attack windows are flagged and become AN-RF alerts."""
+    alerts, runs = classify_random_forest(TARGET, config(), model_dir=models)
+
+    rf_alerts = [a for a in alerts if a.rule_id == random_forest.RULE_ID]
+    assert flagged(rf_alerts, random_forest.RULE_ID) == {ATTACKER, SCANNER}
+    assert all(a.detection_type is DetectionType.ANOMALY for a in rf_alerts)  # OI-11
+    assert all(a.ruleset == "argus-anomaly" for a in rf_alerts)
+    assert all(50 <= a.score <= 100 for a in rf_alerts)
+    assert all("attack probability = " in a.rule_description for a in rf_alerts)
+    assert rf_alerts == alerts
+
+    by_ip = {a.source_ip: a for a in rf_alerts}
+    assert {e.dataset for e in by_ip[ATTACKER].events} == {"system.auth"}
+    assert by_ip[ATTACKER].event_count == 60
+    assert {e.dataset for e in by_ip[SCANNER].events} == {"apache.access"}
+
+    runs_rf = rf_runs(runs)
+    assert [(r.source, r.trained) for r in runs_rf] == [("auth", True), ("web", True)]
+    for run in runs_rf:
+        metadata = random_forest.read_metadata(models / f"rf_{run.source}.json")
+        assert run.training_windows == metadata["split"]["train_windows"] > 0
+    assert sum(r.alerts for r in runs_rf) == len(rf_alerts)
+
+
+def test_an_rf_alerts_name_the_model_top_feature_and_its_mitre_technique(models: Path) -> None:
+    mitre = config().analytics.mitre
+    alerts, _ = classify_random_forest(TARGET, config(), model_dir=models)
+
+    for alert in alerts:
+        if alert.rule_id != random_forest.RULE_ID:
+            continue
+        source = "auth" if alert.events[0].dataset == "system.auth" else "web"
+        model = random_forest.load_model(models, source)
+        assert model is not None
+        top = random_forest.top_feature(model)
+        assert f"top feature = {top}," in alert.rule_description
+        assert alert.mitre == mitre.get(top)
+
+
+def test_analyze_merges_dedups_and_enriches_an_rf_alerts(models: Path) -> None:
+    """FR-ANA-22: AN-RF alerts pass through dedup and GeoIP like the other anomalies."""
+    attack = [e for e in TARGET if e.source_ip == ATTACKER]
+
+    report = analyze(
+        TARGET,
+        [rule_alert(attack)],
+        config(),
+        geo_enricher(),
+        baseline_events=BASELINE,
+        model_dir=models,
+    )
+
+    rf_results = [r for r in report.results if r.alert.rule_id == random_forest.RULE_ID]
+    assert {r.alert.source_ip for r in rf_results} == {ATTACKER, SCANNER}
+    countries = {r.alert.source_ip: r.alert.geo_country_iso for r in rf_results}
+    assert countries == {ATTACKER: "US", SCANNER: "US"}
+    assert all(r.duplicate_count == 0 for r in rf_results)
+    assert report.alerts_by_rule()[random_forest.RULE_ID] == len(rf_results)
+    assert report.anomaly_alerts == sum(run.alerts for run in report.model_runs)
+    order = [(run.rule_id, run.source) for run in report.model_runs]
+    assert order == [
+        (rule_id, source)
+        for rule_id in (zscore.RULE_ID, iforest.RULE_ID, random_forest.RULE_ID)
+        for source in ("auth", "web")
+    ]
+
+
+def test_an_rf_alerts_are_merged_by_dedup_inside_the_window(models: Path) -> None:
+    """Two flagged windows of one IP within dedup_minutes become one alert (FR-DED-04)."""
+    target = TARGET + brute_force(ATTACK_WINDOW + 1)
+
+    report = analyze(
+        target, [], config(), GeoIPEnricher(), baseline_events=BASELINE, model_dir=models
+    )
+
+    rf_results = [
+        r
+        for r in report.results
+        if r.alert.rule_id == random_forest.RULE_ID and r.alert.source_ip == ATTACKER
+    ]
+    assert len(rf_results) == 1
+    assert rf_results[0].duplicate_count == 1
+    assert rf_results[0].alert.event_count == 120
+
+
+def test_no_model_skips_the_classifier_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """FR-ANA-19: no valid model -> a warning per source, no AN-RF alert, the rest runs."""
+    caplog.set_level(logging.WARNING)
+
+    report = analyze(TARGET, [], config(), GeoIPEnricher(), baseline_events=BASELINE)
+
+    assert "Random Forest (auth) skipped: no model found in models" in caplog.text
+    assert "Random Forest (web) skipped: no model found in models" in caplog.text
+    assert [
+        (r.source, r.trained, r.training_windows, r.alerts) for r in rf_runs(report.model_runs)
+    ] == [("auth", False, 0, 0), ("web", False, 0, 0)]
+    assert all(r.alert.rule_id != random_forest.RULE_ID for r in report.results)
+    assert report.alerts_by_rule()[zscore.RULE_ID] > 0  # the other detectors still ran
+
+
+def test_a_modified_model_file_is_rejected_and_the_output_is_still_written(
+    models: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """NFR-SEC-12 / T-14: a tampered model is never unpickled and yields no AN-RF alert."""
+    caplog.set_level(logging.WARNING)
+    with (models / "rf_auth.joblib").open("ab") as f:
+        f.write(b"\x00")
+    events_path, alerts_path, baseline_path = write_inputs(tmp_path, [])
+    output = tmp_path / "out" / "alerts.enriched.jsonl"
+
+    report = run_analysis(
+        events_path,
+        alerts_path,
+        output,
+        config(),
+        baseline_path=baseline_path,
+        enricher=GeoIPEnricher(),
+        model_dir=models,
+    )
+
+    assert "Random Forest (auth) skipped: SHA-256 mismatch" in caplog.text
+    runs = {r.source: r.trained for r in rf_runs(report.model_runs)}
+    assert runs == {"auth": False, "web": True}
+    rf_ips = {r.alert.source_ip for r in report.results if r.alert.rule_id == "AN-RF"}
+    assert rf_ips == {SCANNER}  # only the intact web model classified
+    records = list(iter_jsonl(output))
+    assert len(records) == len(report.results)
+
+
+def test_a_changed_feature_list_is_rejected(
+    models: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    auth_source = replace(SOURCES[0], features=(*SOURCES[0].features, "new_feature"))
+    monkeypatch.setattr(pipeline, "SOURCES", (auth_source, SOURCES[1]))
+
+    alerts, runs = classify_random_forest(TARGET, config(), model_dir=models)
+
+    assert "Random Forest (auth) skipped: feature list changed" in caplog.text
+    assert [(r.source, r.trained) for r in runs] == [("auth", False), ("web", True)]
+    assert {a.source_ip for a in alerts} == {SCANNER}
+
+
+def test_rf_threshold_is_passed_to_the_classifier(
+    models: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    real_detect = random_forest.detect
+
+    def spy(windows: pd.DataFrame, model: Any, threshold: float = 0.5) -> pd.DataFrame:
+        seen.append(threshold)
+        return real_detect(windows, model, threshold)
+
+    monkeypatch.setattr(random_forest, "detect", spy)
+    run_analysis(
+        *write_inputs(Path.cwd(), [])[:2],
+        Path("out.jsonl"),
+        config(),
+        enricher=GeoIPEnricher(),
+        model_dir=models,
+        rf_threshold=0.9,
+    )
+
+    assert seen == [0.9, 0.9]
+
+
+def test_default_threshold_and_model_dir_are_the_agreed_values(
+    models: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without arguments analyze reads ./models with p >= 0.5 (spec 4.4 defaults)."""
+    monkeypatch.chdir(models.parent)
+
+    report = analyze(TARGET, [], config(), GeoIPEnricher(), baseline_events=BASELINE)
+
+    assert all(r.trained for r in rf_runs(report.model_runs))
+    assert report.alerts_by_rule()[random_forest.RULE_ID] >= 2
+
+
+def test_a_higher_threshold_never_flags_more_windows(models: Path) -> None:
+    def count(threshold: float) -> int:
+        _, runs = classify_random_forest(TARGET, config(), model_dir=models, threshold=threshold)
+        return sum(r.alerts for r in rf_runs(runs))
+
+    assert count(0.5) >= count(0.9) >= count(1.0)
+
+
+@pytest.mark.parametrize("threshold", [0, 1.5, float("nan")])
+def test_a_bad_threshold_fails_before_any_work(
+    threshold: float, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(pipeline, "build_windows", MagicMock(side_effect=AssertionError))
+
+    with pytest.raises(ValueError, match="threshold"):
+        analyze(TARGET, [], config(), GeoIPEnricher(), rf_threshold=threshold)
+    with pytest.raises(ValueError, match="threshold"):
+        classify_random_forest(TARGET, config(), threshold=threshold)
+    assert caplog.text == ""  # not even the "no baseline" warning
+
+
+def test_a_model_trained_on_another_window_length_warns(
+    models: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    ten_minutes = config(window_minutes=10)
+
+    _, runs = classify_random_forest(TARGET, ten_minutes, model_dir=models)
+
+    assert "Random Forest (auth) was trained on 300-second windows" in caplog.text
+    assert "analyze uses 600-second windows" in caplog.text
+    assert all(r.trained for r in runs)  # a warning, not a rejection
+
+
+def test_the_same_window_length_does_not_warn(
+    models: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+
+    classify_random_forest(TARGET, config(), model_dir=models)
+
+    assert "trained on" not in caplog.text
+
+
+def test_training_windows_fall_back_to_zero_without_metadata_count(models: Path) -> None:
+    model = random_forest.load_model(models, "auth")
+    assert model is not None
+
+    assert pipeline._training_windows(model) == model.split["train_windows"]
+    assert pipeline._training_windows(replace(model, split={})) == 0
+    assert pipeline._training_windows(replace(model, split={"train_windows": "12"})) == 0
+
+
+def test_classify_random_forest_without_windows_gives_no_alert(models: Path) -> None:
+    alerts, runs = classify_random_forest([], config(), model_dir=models)
+
+    assert alerts == []
+    assert [(r.trained, r.scored_windows, r.alerts) for r in runs] == [(True, 0, 0)] * 2
+
+
+def test_an_rf_runs_are_reproducible(models: Path) -> None:
+    first, _ = classify_random_forest(TARGET, config(), model_dir=models)
+    second, _ = classify_random_forest(TARGET, config(), model_dir=models)
+
+    assert [a.to_ecs() for a in first] == [a.to_ecs() for a in second]

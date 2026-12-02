@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
-from argus.analytics import alert_builder, iforest, zscore
+from argus.analytics import alert_builder, iforest, random_forest, zscore
 from argus.analytics.alert_builder import (
     AnomalyModel,
     alert_id,
@@ -494,7 +494,7 @@ def test_alert_serialises_to_the_ecs_alert_document() -> None:
     assert "@timestamp" in doc
 
 
-# --- extensibility: the Random Forest story registers itself (AN-RF) --------------------------
+# --- extensibility: the registry (AN-RF is built in since ARG-46) -----------------------------
 @pytest.fixture
 def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, AnomalyModel]:
     """A throw-away copy of the model registry, so tests never leak into each other."""
@@ -504,22 +504,37 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, AnomalyModel]:
 
 
 def test_builtin_models_are_registered() -> None:
-    assert {"AN-ZSCORE", "AN-IFOREST"} <= set(alert_builder._MODELS)
-    assert "AN-RF" not in alert_builder._MODELS  # not built yet (ticket ARG-36 scope)
+    assert {"AN-ZSCORE", "AN-IFOREST", "AN-RF"} <= set(alert_builder._MODELS)
+    rf_model = alert_builder._MODELS["AN-RF"]
+    assert rf_model.rule_id == random_forest.RULE_ID == "AN-RF"
+    assert rf_model.rule_name == "Random Forest classification"
+    assert rf_model.score_column == "attack_probability"
+    assert rf_model.score_label == "attack probability"
+
+
+def test_random_forest_rows_become_anomaly_alerts() -> None:
+    """AN-RF keeps detection_type = anomaly (OI-11) and states its probability (NFR-EXP-03)."""
+    hits = zscore_hits([{"attack_probability": 0.75, "risk_score": 75}]).drop(columns="z_max")
+    alert = one(hits, [event(1)], "AN-RF")
+    assert alert.rule_id == "AN-RF"
+    assert alert.rule_name == "Random Forest classification"
+    assert alert.detection_type is DetectionType.ANOMALY  # open item 11
+    assert alert.ruleset == alert_builder.RULESET
+    assert alert.score == 75
+    assert "attack probability = 0.75" in alert.rule_description
+    assert "attack_probability=" not in alert.rule_description  # the score is not a feature
 
 
 def test_a_new_model_can_be_registered_and_used(registry: dict[str, AnomalyModel]) -> None:
-    register_model(
-        AnomalyModel("AN-RF", "Random Forest classification", "p_attack", "attack probability")
-    )
-    hits = zscore_hits([{"p_attack": 0.75, "risk_score": 75}]).drop(columns="z_max")
-    alert = one(hits, [event(1)], "AN-RF")
-    assert alert.rule_id == "AN-RF"
-    assert alert.detection_type is DetectionType.ANOMALY  # open item 11
+    register_model(AnomalyModel("AN-TEST", "Test classifier", "p_test", "test probability"))
+    hits = zscore_hits([{"p_test": 0.75, "risk_score": 75}]).drop(columns="z_max")
+    alert = one(hits, [event(1)], "AN-TEST")
+    assert alert.rule_id == "AN-TEST"
+    assert alert.detection_type is DetectionType.ANOMALY
     assert alert.score == 75
-    assert "attack probability = 0.75" in alert.rule_description
-    assert "p_attack=" not in alert.rule_description  # the score column is not a feature
-    assert "AN-RF" in registry
+    assert "test probability = 0.75" in alert.rule_description
+    assert "p_test=" not in alert.rule_description  # the score column is not a feature
+    assert "AN-TEST" in registry
 
 
 def test_registering_a_model_twice_is_an_error(registry: dict[str, AnomalyModel]) -> None:

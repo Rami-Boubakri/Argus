@@ -1,4 +1,4 @@
-"""Unit tests for argus.analytics.random_forest (ARG-45)."""
+"""Unit tests for argus.analytics.random_forest (ARG-45 training, ARG-46 classification)."""
 
 from __future__ import annotations
 
@@ -882,3 +882,161 @@ def test_end_to_end_from_labels_csv(tmp_path: Path) -> None:
     assert loaded.sha256 == saved.sha256
     flagged = np.flatnonzero(attack_probability(loaded, split.test) >= 0.5)
     assert split.test.iloc[flagged]["source_ip"].unique().tolist() == [BRUTE_IP]
+
+
+# ---------------------------------------------------------------------------
+# CLASSIFICATION: threshold, risk score, top feature, detect() (ARG-46, FR-ANA-21)
+# ---------------------------------------------------------------------------
+DETECT_KEYS = ["source_ip", "window_start", "attack_probability", "top_feature", "risk_score"]
+
+
+def fixed_probabilities(monkeypatch: pytest.MonkeyPatch, values: list[float]) -> None:
+    """Make attack_probability() return ``values``, to test the threshold edges exactly."""
+    monkeypatch.setattr(rf, "attack_probability", lambda _model, _windows: np.array(values))
+
+
+def test_classification_defaults_are_the_agreed_values() -> None:
+    assert rf.DEFAULT_THRESHOLD == 0.5
+    assert rf.DEFAULT_MODEL_DIR == "models"
+    assert rf.PROBABILITY_COLUMN == "attack_probability"
+
+
+@pytest.mark.parametrize(
+    ("probability", "expected"),
+    [(0.5, 50), (0.75, 75), (1.0, 100), (0.0, 0), (0.6, 60), (0.99, 99), (0.904, 90)],
+)
+def test_risk_score_follows_the_agreed_formula(probability: float, expected: int) -> None:
+    """min(100, round(50 + 100 x (p - 0.5))): 50 at 0.5, 75 at 0.75, 100 at 1.0."""
+    assert rf.risk_score(probability) == expected
+
+
+def test_risk_score_accepts_numpy_values_and_returns_an_int() -> None:
+    score = rf.risk_score(np.float64(0.75))
+
+    assert score == 75
+    assert type(score) is int
+
+
+@pytest.mark.parametrize("probability", [-0.01, 1.01, float("nan"), float("inf")])
+def test_risk_score_rejects_values_that_are_not_probabilities(probability: float) -> None:
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        rf.risk_score(probability)
+
+
+@pytest.mark.parametrize("threshold", [0.5, 0.01, 1, 0.9])
+def test_check_threshold_accepts_probabilities(threshold: float) -> None:
+    result = rf.check_threshold(threshold)
+
+    assert result == threshold
+    assert type(result) is float
+
+
+@pytest.mark.parametrize(
+    ("threshold", "message"),
+    [
+        (0, r"in \(0, 1\]"),
+        (-0.1, r"in \(0, 1\]"),
+        (1.5, r"in \(0, 1\]"),
+        (float("nan"), "finite"),
+        (float("inf"), "finite"),
+        (True, "must be a number"),
+        ("0.5", "must be a number"),
+        (None, "must be a number"),
+    ],
+)
+def test_check_threshold_rejects_everything_else(threshold: Any, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        rf.check_threshold(threshold)
+
+
+def test_top_feature_is_the_highest_feature_importance(auth_model: RandomForestModel) -> None:
+    importances = auth_model.classifier.feature_importances_
+
+    assert rf.top_feature(auth_model) == AUTH_FEATURES[int(np.argmax(importances))]
+    assert importances[AUTH_FEATURES.index(rf.top_feature(auth_model))] == max(importances)
+
+
+def test_top_feature_tie_takes_the_first_feature(auth_model: RandomForestModel) -> None:
+    class Tied:
+        feature_importances_ = np.array([0.1, 0.4, 0.4, 0.1])
+
+    tied = dataclasses.replace(auth_model, classifier=Tied())
+
+    assert rf.top_feature(tied) == "success_count"
+
+
+def test_detect_flags_only_the_attack_windows(auth_model: RandomForestModel) -> None:
+    test = auth_split().test
+    before = test.copy()
+
+    hits = rf.detect(test, auth_model)
+
+    assert list(hits.columns) == [*DETECT_KEYS, *AUTH_FEATURES]
+    assert set(hits["source_ip"]) == {BRUTE_IP}
+    attack_starts = set(test.loc[test["label"] == 1, "window_start"])
+    assert set(hits["window_start"]) == attack_starts
+    assert (hits["attack_probability"] >= 0.5).all()
+    assert hits["attack_probability"].is_monotonic_decreasing
+    assert list(hits["risk_score"]) == [rf.risk_score(p) for p in hits["attack_probability"]]
+    assert set(hits["top_feature"]) == {rf.top_feature(auth_model)}
+    pd.testing.assert_frame_equal(test, before)  # the caller's table is never modified
+
+
+def test_detect_threshold_edges(
+    auth_model: RandomForestModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows = auth_windows(5)
+    fixed_probabilities(monkeypatch, [0.2, 0.5, 0.75, 1.0, 0.4999])
+
+    hits = rf.detect(windows, auth_model)
+
+    assert list(hits["attack_probability"]) == [1.0, 0.75, 0.5]  # p = 0.5 is flagged
+    assert list(hits["risk_score"]) == [100, 75, 50]
+    assert list(hits["window_start"]) == [at(3), at(2), at(1)]
+    assert list(rf.detect(windows, auth_model, 0.8)["attack_probability"]) == [1.0]
+    assert list(rf.detect(windows, auth_model, 1)["attack_probability"]) == [1.0]
+    assert rf.detect(windows, auth_model, 0.1)["risk_score"].tolist() == [100, 75, 50, 50, 20]
+
+
+def test_detect_equal_probabilities_keep_the_time_order(
+    auth_model: RandomForestModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixed_probabilities(monkeypatch, [0.9, 0.9, 0.9])
+
+    hits = rf.detect(auth_windows(3), auth_model)
+
+    assert list(hits["window_start"]) == [at(0), at(1), at(2)]
+
+
+def test_detect_without_a_model_is_empty() -> None:
+    hits = rf.detect(auth_windows(5), None)
+
+    assert hits.empty
+    assert list(hits.columns) == DETECT_KEYS
+
+
+def test_detect_of_no_window_is_empty(auth_model: RandomForestModel) -> None:
+    hits = rf.detect(auth_windows(0), auth_model)
+
+    assert hits.empty
+    assert list(hits.columns) == [*DETECT_KEYS, *AUTH_FEATURES]
+
+
+def test_detect_rejects_a_bad_threshold_even_without_a_model() -> None:
+    with pytest.raises(ValueError, match="threshold"):
+        rf.detect(auth_windows(5), None, 0)
+
+
+def test_detect_needs_the_model_features(auth_model: RandomForestModel) -> None:
+    with pytest.raises(ValueError, match="missing feature column"):
+        rf.detect(auth_windows(5).drop(columns="distinct_users"), auth_model)
+
+
+def test_detect_on_a_reloaded_model_matches_the_trained_one(
+    saved: rf.SavedModel, auth_model: RandomForestModel
+) -> None:
+    loaded = load_model(saved.paths.model.parent, "auth")
+    test = auth_split().test
+
+    assert loaded is not None
+    pd.testing.assert_frame_equal(rf.detect(test, loaded), rf.detect(test, auth_model))
