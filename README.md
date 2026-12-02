@@ -232,3 +232,39 @@ tests/         unit and integration tests
 ## Authors
 - **Rami Boubakri** ([@Rami-Boubakri](https://github.com/Rami-Boubakri)): analytics, anomaly detection, reporting
 - **Rayen Haouas** ([@RayenHaouas](https://github.com/RayenHaouas)): ingestion, detection rules
+
+## CLI conventions (ARG-35)
+
+All ARGUS commands follow these exit-code conventions:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Successful execution |
+| 1 | Runtime or configuration error |
+| 2 | Invalid or missing CLI arguments |
+
+Shared CLI helpers are provided in `argus.cli.common`:
+
+- `load_cli_config()`: loads the centralized configuration and
+  reports configuration errors with exit code 1.
+- `runtime_error(message)`: writes an error to stderr and exits
+  with code 1.
+- `require_directory(path, label)`: validates required directories.
+
+Commands should reuse these helpers rather than duplicate
+configuration loading and runtime error handling.
+
+Missing configuration files retain the existing default behavior.
+Invalid or unreadable configuration files produce a clear error.
+
+Detection rules retain their YAML-defined thresholds. Global
+configuration parameters remain centralized in argus.toml.
+
+Commands exchange data through explicitly named files using the
+centralized ECS schema and JSONL exporters/loaders.
+
+The detect command implements these conventions. Future train,
+analyze and report implementations must reuse the shared helpers.
+
+Independent-process tests verify that detection outputs can be
+consumed without sharing in-memory Python objects.

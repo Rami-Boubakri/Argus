@@ -32,6 +32,20 @@ def paths(tmp_path: Path) -> dict[str, Path]:
     }
 
 
+def detect_args(paths: dict[str, Path]) -> list[str]:
+    """Build valid detect command arguments."""
+    return [
+        "detect",
+        str(paths["log_directory"]),
+        "--rules",
+        str(paths["rules"]),
+        "--events-output",
+        str(paths["events_output"]),
+        "--alerts-output",
+        str(paths["alerts_output"]),
+    ]
+
+
 def test_main_help() -> None:
     result = runner.invoke(main.app, ["--help"])
 
@@ -46,7 +60,11 @@ def test_detect_help() -> None:
 
     assert result.exit_code == 0
 
-    plain_output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.output)
+    plain_output = re.sub(
+        r"\x1b\[[0-?]*[ -/]*[@-~]",
+        "",
+        result.output,
+    )
 
     for parameter in (
         "log_directory",
@@ -60,7 +78,7 @@ def test_detect_help() -> None:
 def test_detect_requires_log_directory() -> None:
     result = runner.invoke(main.app, ["detect"])
 
-    assert result.exit_code != 0
+    assert result.exit_code == 2
 
 
 @pytest.mark.parametrize(
@@ -91,8 +109,10 @@ def test_validate_paths_rejects_missing_directory(
 ) -> None:
     paths[field] = tmp_path / "missing"
 
-    with pytest.raises(typer.BadParameter, match="does not exist"):
+    with pytest.raises(typer.Exit) as exc:
         main.validate_paths(**paths)
+
+    assert exc.value.exit_code == 1
 
 
 @pytest.mark.parametrize(
@@ -110,7 +130,10 @@ def test_validate_paths_rejects_conflicting_outputs(
 ) -> None:
     paths[first] = paths[second]
 
-    with pytest.raises(typer.BadParameter, match="must be different"):
+    with pytest.raises(
+        typer.BadParameter,
+        match="must be different",
+    ):
         main.validate_paths(**paths)
 
 
@@ -123,7 +146,10 @@ def test_validate_paths_rejects_output_directory(
 
     paths["events_output"] = directory
 
-    with pytest.raises(typer.BadParameter, match="not a file"):
+    with pytest.raises(
+        typer.BadParameter,
+        match="not a file",
+    ):
         main.validate_paths(**paths)
 
 
@@ -152,7 +178,10 @@ def test_validate_paths_protects_configuration(
     monkeypatch.chdir(tmp_path)
 
     config_path = tmp_path / "argus.toml"
-    config_path.write_text("# Test configuration\n", encoding="utf-8")
+    config_path.write_text(
+        "# Test configuration\n",
+        encoding="utf-8",
+    )
 
     paths["events_output"] = config_path
 
@@ -185,7 +214,7 @@ def test_detect_orchestrates_existing_components(
     mock_write_events = Mock(return_value=1)
     mock_write_alerts = Mock(return_value=1)
 
-    monkeypatch.setattr(main, "load_config", mock_config)
+    monkeypatch.setattr(main, "load_cli_config", mock_config)
     monkeypatch.setattr(main, "load_rules", mock_load_rules)
     monkeypatch.setattr(main, "parse_directory", mock_parse)
     monkeypatch.setattr(main, "evaluate_rules", mock_evaluate)
@@ -194,16 +223,7 @@ def test_detect_orchestrates_existing_components(
 
     result = runner.invoke(
         main.app,
-        [
-            "detect",
-            str(paths["log_directory"]),
-            "--rules",
-            str(paths["rules"]),
-            "--events-output",
-            str(paths["events_output"]),
-            "--alerts-output",
-            str(paths["alerts_output"]),
-        ],
+        detect_args(paths),
     )
 
     assert result.exit_code == 0, result.output
@@ -234,3 +254,151 @@ def test_detect_orchestrates_existing_components(
     assert "Rules loaded: 1" in result.output
     assert "Events exported: 1" in result.output
     assert "Alerts exported: 1" in result.output
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("log_directory", "Log directory does not exist"),
+        ("rules", "Rules directory does not exist"),
+    ],
+)
+def test_detect_missing_input_exit_code(
+    paths: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    message: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths[field] = tmp_path / "missing"
+
+    result = runner.invoke(
+        main.app,
+        detect_args(paths),
+    )
+
+    assert result.exit_code == 1
+    assert message in result.stderr
+    assert not paths["events_output"].exists()
+    assert not paths["alerts_output"].exists()
+
+
+def test_detect_unknown_option(
+    paths: dict[str, Path],
+) -> None:
+    result = runner.invoke(
+        main.app,
+        [*detect_args(paths), "--unknown"],
+    )
+
+    assert result.exit_code == 2
+
+
+def test_detect_conflicting_output_exit_code(
+    paths: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths["alerts_output"] = paths["events_output"]
+
+    result = runner.invoke(
+        main.app,
+        detect_args(paths),
+    )
+
+    assert result.exit_code == 2
+    assert "must be different" in result.output
+    assert not paths["events_output"].exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (
+            "[detection]\nwindow_minutes = -5\n",
+            "window_minutes",
+        ),
+        (
+            "[detection\nwindow_minutes = 5",
+            "Invalid configuration",
+        ),
+    ],
+)
+def test_detect_invalid_configuration(
+    paths: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    message: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    (tmp_path / "argus.toml").write_text(
+        content,
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        main.app,
+        detect_args(paths),
+    )
+
+    assert result.exit_code == 1
+    assert "Invalid configuration" in result.stderr
+    assert message in result.stderr
+    assert not paths["events_output"].exists()
+    assert not paths["alerts_output"].exists()
+
+
+def test_detect_export_permission_error(
+    paths: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setattr(main, "load_rules", Mock(return_value=[]))
+    monkeypatch.setattr(main, "parse_directory", Mock(return_value=[]))
+    monkeypatch.setattr(main, "evaluate_rules", Mock(return_value=[]))
+    monkeypatch.setattr(
+        main,
+        "write_events",
+        Mock(side_effect=PermissionError("Permission denied")),
+    )
+
+    result = runner.invoke(
+        main.app,
+        detect_args(paths),
+    )
+
+    assert result.exit_code == 1
+    assert "Detection failed" in result.stderr
+    assert "Permission denied" in result.stderr
+    assert "Detection completed." not in result.output
+
+
+def test_detect_pipeline_value_error(
+    paths: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setattr(
+        main,
+        "load_rules",
+        Mock(side_effect=ValueError("Invalid rule data")),
+    )
+
+    result = runner.invoke(
+        main.app,
+        detect_args(paths),
+    )
+
+    assert result.exit_code == 1
+    assert "Detection failed" in result.stderr
+    assert "Invalid rule data" in result.stderr
+    assert not paths["events_output"].exists()
+    assert not paths["alerts_output"].exists()
