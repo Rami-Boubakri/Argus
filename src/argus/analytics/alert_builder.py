@@ -1,6 +1,6 @@
 """Turn anomalous windows into ``Alert`` objects (the anomaly alert builder).
 
-The three detectors (Z-score, Isolation Forest and, later, Random Forest) all
+The three detectors (Z-score, Isolation Forest and Random Forest) all
 return the same kind of table: one row per anomalous (source IP, time window)
 with a risk score, the top feature and every feature value. This module is the
 one place that converts those rows into the shared ``Alert`` schema, so that
@@ -21,8 +21,10 @@ A flagged window with no matching event cannot become an Alert (an Alert needs
 at least one event), so it is skipped with a warning. Bad rows never stop the
 pipeline (agreed rule).
 
-Adding a model later (for example Random Forest) needs no change in this file's
-logic: call ``register_model(AnomalyModel(...))`` from the new module.
+The Random Forest classifier (ARG-46) is registered here like the two others: its
+score column is the attack probability and its alerts keep detection_type = anomaly
+(open item OI-11). Adding another model needs no change in this file's logic: call
+``register_model(AnomalyModel(...))``.
 """
 
 from __future__ import annotations
@@ -41,13 +43,14 @@ import pandas as pd
 
 from argus.analytics.features import AUTH_FEATURES, DEFAULT_WINDOW, KEY_COLUMNS, WEB_FEATURES
 from argus.analytics.iforest import RULE_ID as IFOREST_RULE_ID
+from argus.analytics.random_forest import PROBABILITY_COLUMN as RF_SCORE_COLUMN
+from argus.analytics.random_forest import RULE_ID as RF_RULE_ID
 from argus.analytics.zscore import RULE_ID as ZSCORE_RULE_ID
 from argus.models.schema import Alert, DetectionType, Event, MitreTechnique
 
 logger = logging.getLogger(__name__)
 
 RULESET = "argus-anomaly"  # ruleset name shared by all anomaly alerts
-RF_RULE_ID = "AN-RF"  # reserved for the Random Forest story (not built here)
 
 # Fixed namespace: the same window always gets the same alert id, on every machine.
 _ID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "argus.anomaly-alerts")
@@ -91,6 +94,9 @@ def register_model(model: AnomalyModel) -> None:
 register_model(AnomalyModel(ZSCORE_RULE_ID, "Z-score anomaly", "z_max", "z_max"))
 register_model(
     AnomalyModel(IFOREST_RULE_ID, "Isolation Forest anomaly", "anomaly_score", "anomaly_score")
+)
+register_model(
+    AnomalyModel(RF_RULE_ID, "Random Forest classification", RF_SCORE_COLUMN, "attack probability")
 )
 
 
@@ -201,12 +207,13 @@ def build_anomaly_alerts(
 ) -> list[Alert]:
     """Build one anomaly Alert for every flagged window in a detect() table.
 
-    hits     the DataFrame returned by zscore.detect() / iforest.detect() (or any
-             table with source_ip, window_start, top_feature, risk_score and the
-             model's score column, plus feature columns as evidence).
+    hits     the DataFrame returned by zscore.detect(), iforest.detect() or
+             random_forest.detect() (or any table with source_ip, window_start,
+             top_feature, risk_score and the model's score column, plus feature
+             columns as evidence).
     events   the parsed events of the same run; the ones of the flagged IP inside
              the flagged window are attached to the alert as evidence.
-    rule_id  AN-ZSCORE or AN-IFOREST (or a model added with register_model()).
+    rule_id  AN-ZSCORE, AN-IFOREST or AN-RF (or a model added with register_model()).
     window   window length used by the features (default 5 minutes).
     dataset  only attach events of this dataset. None = guess it from the feature
              columns (auth features -> system.auth, web features -> apache.access).

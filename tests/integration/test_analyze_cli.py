@@ -1,4 +1,4 @@
-"""End-to-end integration tests for the ARGUS analyze command (ARG-43)."""
+"""End-to-end integration tests for the ARGUS analyze command (ARG-43, ARG-46)."""
 
 import json
 import random
@@ -12,6 +12,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from argus.analytics import random_forest
+from argus.analytics.labeling import build_training_set, load_labels
+from argus.analytics.pipeline import build_windows
 from argus.cli.main import app
 from argus.export.jsonl import iter_jsonl, load_alerts, write_alerts, write_events
 from argus.models.schema import Alert, DetectionType, Event, MitreTechnique, Outcome
@@ -245,7 +248,7 @@ def test_analyze_trains_on_the_normal_only_baseline(workspace: Path) -> None:
     without_baseline, output = run_analyze(workspace, baseline=False)
 
     assert "Baseline: none (trained on the events)" in output
-    assert "Anomaly alerts: 0 (AN-ZSCORE: 0, AN-IFOREST: 0)" in output
+    assert "Anomaly alerts: 0 (AN-ZSCORE: 0, AN-IFOREST: 0, AN-RF: 0)" in output
     assert rule_ids(without_baseline) == ["SL-AUTH-001"]
 
 
@@ -436,6 +439,63 @@ def test_analyze_help_lists_the_options() -> None:
     assert result.exit_code == 0
     for option in ("--events", "--alerts", "--output", "--baseline"):
         assert option in plain_output
+
+
+# --- ARG-46: Random Forest models in ./models -> AN-RF alerts ----------------------
+RF_ATTACK_WINDOWS = (5, 12, 20, 33)  # labelled attacks of the training capture
+
+
+def train_models(workspace: Path) -> Path:
+    """Train rf_auth from a labelled capture, as ``argus train`` (ARG-42) will, into ./models."""
+    events = normal_auth(0, BASELINE_WINDOWS)
+    users = ("root", "admin", "test", "oracle", "ubuntu", "pi")
+    labels = ["source_ip,start_utc,end_utc,attack_type,tool"]
+    for window in RF_ATTACK_WINDOWS:
+        start = T0 + timedelta(minutes=window * 5)
+        events += [
+            auth_event(window * 5 + i * 0.07, ATTACKER, Outcome.FAILURE, users[i % 6])
+            for i in range(60)
+        ]
+        end = start + timedelta(minutes=4, seconds=59)
+        labels.append(f"{ATTACKER},{start.isoformat()},{end.isoformat()},ssh_bruteforce,hydra")
+    labels_path = workspace / "labels.csv"
+    labels_path.write_text("\n".join(labels) + "\n", encoding="utf-8")
+
+    model_dir = workspace / "models"
+    split = build_training_set(build_windows(events, "5min")["auth"], load_labels(labels_path))
+    settings = random_forest.RandomForestSettings(n_estimators=20)
+    assert random_forest.train_and_save(split, "auth", model_dir, settings) is not None
+    return model_dir
+
+
+def test_analyze_with_a_valid_model_writes_an_rf_alerts(workspace: Path) -> None:
+    """FR-ANA-22 / AT-23: alerts.enriched.jsonl contains AN-RF after a run with a valid model."""
+    train_models(workspace)
+
+    output_path, output = run_analyze(workspace)
+
+    records = [r for r in iter_jsonl(output_path) if r["rule"]["id"] == "AN-RF"]
+    assert records
+    assert {r["source"]["ip"] for r in records} == {ATTACKER}
+    assert {r["argus"]["detection_type"] for r in records} == {"anomaly"}
+    assert re.search(r"Anomaly alerts: \d+ \(AN-ZSCORE: \d+, AN-IFOREST: \d+, AN-RF: [1-9]", output)
+
+    alerts = load_alerts(output_path, workspace / "input" / "events.jsonl")
+    rf_alerts = [alert for alert in alerts if alert.rule_id == "AN-RF"]
+    assert all(alert.event_count == 60 for alert in rf_alerts)
+
+
+def test_analyze_with_a_modified_model_skips_the_classifier(workspace: Path) -> None:
+    """FR-ANA-20 / NFR-SEC-12: a tampered model gives no AN-RF alert; analyze still succeeds."""
+    model_dir = train_models(workspace)
+    with (model_dir / "rf_auth.joblib").open("ab") as f:
+        f.write(b"\x00")
+
+    output_path, output = run_analyze(workspace)
+
+    assert "AN-RF" not in rule_ids(output_path)
+    assert {"SL-AUTH-001", "AN-ZSCORE"} <= set(rule_ids(output_path))
+    assert "AN-RF: 0)" in output
 
 
 # --- FR-CLI-07: files only, separate processes -------------------------------------
