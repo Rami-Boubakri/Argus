@@ -5,7 +5,9 @@ from typing import Annotated
 
 import typer
 
+from argus.analytics.labeling import load_labels
 from argus.analytics.pipeline import run_analysis
+from argus.analytics.training import resolve_model_dir, train_from_events
 from argus.cli.common import (
     load_cli_config,
     require_directory,
@@ -13,7 +15,7 @@ from argus.cli.common import (
 )
 from argus.detection.rule_engine import evaluate_rules
 from argus.detection.rule_loader import load_rules
-from argus.export.jsonl import write_alerts, write_events
+from argus.export.jsonl import read_events, write_alerts, write_events
 from argus.ingestion.router import parse_directory
 
 app = typer.Typer(
@@ -82,6 +84,16 @@ def validate_analyze_paths(
         raise typer.BadParameter("Output must not overwrite the configuration file.")
 
 
+def validate_train_paths(events: Path, labels: Path, model_dir: Path) -> None:
+    """Require existing input files and a usable model directory."""
+    for label, path in (("Events", events), ("Labels", labels)):
+        if not path.is_file():
+            runtime_error(f"{label} file does not exist: {path}")
+
+    if model_dir.exists() and not model_dir.is_dir():
+        raise typer.BadParameter(f"Model directory is not a directory: {model_dir}")
+
+
 @app.command()
 def detect(
     log_directory: Annotated[
@@ -148,10 +160,64 @@ def detect(
 
 
 @app.command()
-def train() -> None:
-    """Train anomaly detection models."""
-    typer.echo("The train command is not implemented yet.", err=True)
-    raise typer.Exit(code=1)
+def train(
+    events: Annotated[
+        Path,
+        typer.Option(
+            "--events",
+            help="Normalized events written by argus detect (lab capture with attacks).",
+        ),
+    ] = Path("data/events.jsonl"),
+    labels: Annotated[
+        Path,
+        typer.Option(
+            "--labels",
+            help="Ground-truth labels.csv: source_ip, start_utc, end_utc of every attack.",
+        ),
+    ] = Path("lab/ground_truth/labels.csv"),
+    model_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--model-dir",
+            help=(
+                "Directory for the rf_auth and rf_web models. "
+                "Default: model_dir of [analytics.random_forest]."
+            ),
+        ),
+    ] = None,
+) -> None:
+    """Train the supervised Random Forest per log source and store it with its SHA-256."""
+    config = load_cli_config()
+    target = resolve_model_dir(config, model_dir)
+
+    try:
+        validate_train_paths(events, labels, target)
+
+        loaded_events = read_events(events, strict=False)
+        loaded_labels = load_labels(labels)
+        report = train_from_events(loaded_events, loaded_labels, config, target)
+
+    except (OSError, ValueError) as exc:
+        runtime_error(f"Training failed: {exc}")
+
+    typer.echo("Training completed.")
+    typer.echo(f"Events loaded: {len(loaded_events)}")
+    typer.echo(f"Labels loaded: {len(loaded_labels)}")
+    typer.echo(f"Window: {report.window}")
+    for item in report.sources:
+        typer.echo(
+            f"{item.source}: {item.windows} windows, {item.train_windows} train "
+            f"({item.train_balance.attack} attack), {item.test_windows} test "
+            f"({item.test_balance.attack} attack)"
+        )
+        if item.saved is None:
+            typer.echo(f"{item.source}: skipped, no model written (too few windows or one class)")
+        else:
+            typer.echo(f"{item.source}: model {item.saved.paths.model}")
+            typer.echo(f"{item.source}: metadata {item.saved.paths.metadata}")
+            typer.echo(f"{item.source}: sha256 {item.saved.sha256}")
+    typer.echo(f"Models written: {report.models_written}")
+    typer.echo(f"Model directory: {report.model_dir}")
 
 
 @app.command()

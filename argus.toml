@@ -19,6 +19,18 @@ min_train_windows = 30
 n_estimators = 200
 random_state = 42
 
+# Supervised classifier (argus train, then argus analyze). class_weight is "balanced",
+# "balanced_subsample" or "none". The split is chronological: the earliest train_fraction
+# of the windows train the model, the rest is the held-out test period.
+[analytics.random_forest]
+model_dir = "models"
+threshold = 0.5
+n_estimators = 200
+random_state = 42
+class_weight = "balanced"
+train_fraction = 0.7
+min_windows = 30
+
 [geoip]
 country_db = "data/GeoLite2-Country.mmdb"
 asn_db = "data/GeoLite2-ASN.mmdb"

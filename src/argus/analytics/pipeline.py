@@ -32,11 +32,11 @@ contamination, minimum windows, number of trees and seed (``[analytics.iforest]`
 the anomaly MITRE map (``[analytics.mitre]``) and the GeoIP database paths.
 
 The Random Forest (ARG-46, FR-ANA-20..22) is not trained here: ``argus train`` writes
-``rf_auth.joblib`` / ``rf_web.joblib`` and their metadata into ``model_dir``. Until the
-``[analytics.random_forest]`` section exists (ARG-42, OI-12), ``model_dir`` and the
-probability threshold are keyword arguments whose defaults are the agreed values
-(``models`` and 0.5). A missing, modified or incompatible model only skips that source's
-classifier with a warning (FR-ANA-19); the output file is still written.
+``rf_auth.joblib`` / ``rf_web.joblib`` and their metadata into ``model_dir``.
+``[analytics.random_forest]`` (ARG-42, OI-12) gives ``model_dir`` and the probability
+threshold; the keyword arguments of ``analyze()`` / ``run_analysis()`` override them
+(``None`` = use the configuration). A missing, modified or incompatible model only skips
+that source's classifier with a warning (FR-ANA-19); the output file is still written.
 
 Output format: one ``Alert.to_ecs()`` object per line, plus
 ``argus.duplicate_count`` (FR-DED-03), the number of alerts merged into that one.
@@ -303,8 +303,8 @@ def classify_random_forest(
     events: Sequence[Event],
     config: ArgusConfig,
     *,
-    model_dir: str | Path = random_forest.DEFAULT_MODEL_DIR,
-    threshold: float = random_forest.DEFAULT_THRESHOLD,
+    model_dir: str | Path | None = None,
+    threshold: float | None = None,
 ) -> tuple[list[Alert], list[ModelRun]]:
     """Classify the windows of ``events`` with the Random Forest of each source (FR-ANA-21/22).
 
@@ -315,9 +315,13 @@ def classify_random_forest(
     >= ``threshold`` become AN-RF alerts through ``build_anomaly_alerts``
     (detection_type = anomaly, OI-11), with the same window length, dataset filter and
     MITRE map as the other anomaly alerts. A bad threshold raises ``ValueError`` before
-    any file is read. Returns the AN-RF alerts (auth before web) and one ``ModelRun`` per
-    source.
+    any file is read. ``model_dir`` / ``threshold`` default to ``[analytics.random_forest]``
+    ``model_dir`` / ``threshold`` (ARG-42); a value passed here overrides the configuration.
+    Returns the AN-RF alerts (auth before web) and one ``ModelRun`` per source.
     """
+    forest = config.analytics.random_forest
+    model_dir = forest.model_dir if model_dir is None else model_dir
+    threshold = forest.threshold if threshold is None else threshold
     random_forest.check_threshold(threshold)
     window = window_length(config)
     windows = build_windows(events, window)
@@ -398,15 +402,19 @@ def analyze(
     enricher: GeoIPEnricher,
     *,
     baseline_events: Sequence[Event] | None = None,
-    model_dir: str | Path = random_forest.DEFAULT_MODEL_DIR,
-    rf_threshold: float = random_forest.DEFAULT_THRESHOLD,
+    model_dir: str | Path | None = None,
+    rf_threshold: float | None = None,
 ) -> AnalysisReport:
     """Run the pipeline in memory: anomalies, AN-RF, merge, dedup, then GeoIP (in that order).
 
     ``baseline_events=None`` uses ``events`` as the baseline (see the module docstring).
     ``model_dir`` / ``rf_threshold`` are where the Random Forest models are loaded from and
-    the attack probability that flags a window (FR-ANA-21).
+    the attack probability that flags a window (FR-ANA-21); ``None`` reads
+    ``[analytics.random_forest]`` ``model_dir`` / ``threshold`` of ``config`` (ARG-42).
     """
+    forest = config.analytics.random_forest
+    model_dir = forest.model_dir if model_dir is None else model_dir
+    rf_threshold = forest.threshold if rf_threshold is None else rf_threshold
     random_forest.check_threshold(rf_threshold)  # a bad threshold fails before any work
     baseline_is_events = baseline_events is None
     if baseline_events is None:
@@ -443,11 +451,12 @@ def run_analysis(
     *,
     baseline_path: Path | None = None,
     enricher: GeoIPEnricher | None = None,
-    model_dir: str | Path = random_forest.DEFAULT_MODEL_DIR,
-    rf_threshold: float = random_forest.DEFAULT_THRESHOLD,
+    model_dir: str | Path | None = None,
+    rf_threshold: float | None = None,
 ) -> AnalysisReport:
     """Read the named files, run ``analyze()`` and write ``output_path``.
 
+    ``model_dir`` / ``rf_threshold`` default to ``[analytics.random_forest]`` (ARG-42).
     ``enricher=None`` opens the GeoIP databases named in ``config.geoip`` (and closes
     them afterwards). Raises ``OSError`` when an input file cannot be read.
     """
