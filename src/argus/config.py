@@ -42,6 +42,24 @@ class IForestConfig:
     random_state: int = 42
 
 
+@dataclass(frozen=True)
+class RandomForestConfig:
+    """``[analytics.random_forest]``: the supervised classifier (FR-ANA-16..21, OI-12).
+
+    ``class_weight`` is a string because TOML has no null: ``"none"`` means no weighting.
+    """
+
+    model_dir: str = "models"
+    threshold: float = 0.5
+    n_estimators: int = 200
+    random_state: int = 42
+    class_weight: str = "balanced"
+    train_fraction: float = 0.7
+    min_windows: int = 30
+
+
+CLASS_WEIGHTS = ("balanced", "balanced_subsample", "none")
+
 _BRUTE_FORCE = MitreTechnique("TA0006", "Credential Access", "T1110", "Brute Force")
 _PASSWORD_SPRAYING = MitreTechnique("TA0006", "Credential Access", "T1110.003", "Password Spraying")
 _ACTIVE_SCANNING = MitreTechnique("TA0043", "Reconnaissance", "T1595", "Active Scanning")
@@ -68,6 +86,7 @@ _MITRE_KEYS = ("tactic_id", "tactic_name", "technique_id", "technique_name")
 class AnalyticsConfig:
     zscore: ZScoreConfig = field(default_factory=ZScoreConfig)
     iforest: IForestConfig = field(default_factory=IForestConfig)
+    random_forest: RandomForestConfig = field(default_factory=RandomForestConfig)
     mitre: Mapping[str, MitreTechnique] = field(default_factory=lambda: DEFAULT_ANOMALY_MITRE)
 
 
@@ -182,6 +201,34 @@ def _validate(config: ArgusConfig) -> None:
     if config.analytics.iforest.random_state < 0:
         raise ValueError("random_state must be non-negative")
 
+    # Random Forest configuration
+    forest = config.analytics.random_forest
+    nonempty_string(forest.model_dir, "model_dir")
+    positive_int(forest.n_estimators, "Random Forest n_estimators")
+    positive_int(forest.min_windows, "Random Forest min_windows")
+
+    if type(forest.random_state) is not int or forest.random_state < 0:
+        raise ValueError("Random Forest random_state must be a non-negative integer")
+
+    if forest.class_weight not in CLASS_WEIGHTS:
+        raise ValueError(f"class_weight must be one of: {', '.join(CLASS_WEIGHTS)}")
+
+    rf_threshold = forest.threshold
+    if (
+        type(rf_threshold) not in (int, float)
+        or not math.isfinite(rf_threshold)
+        or not (0 < rf_threshold <= 1)
+    ):
+        raise ValueError("Random Forest threshold must be in (0, 1]")
+
+    train_fraction = forest.train_fraction
+    if (
+        type(train_fraction) not in (int, float)
+        or not math.isfinite(train_fraction)
+        or not (0 < train_fraction < 1)
+    ):
+        raise ValueError("train_fraction must be strictly between 0 and 1")
+
     # GeoIP configuration
     nonempty_string(config.geoip.country_db, "country_db")
     nonempty_string(config.geoip.asn_db, "asn_db")
@@ -211,6 +258,7 @@ def load_config(path: str | Path = "argus.toml") -> ArgusConfig:
         analytics=AnalyticsConfig(
             zscore=ZScoreConfig(**_section(analytics, "zscore")),
             iforest=IForestConfig(**_section(analytics, "iforest")),
+            random_forest=RandomForestConfig(**_section(analytics, "random_forest")),
             mitre=_mitre_map(analytics),
         ),
         geoip=GeoIPConfig(**geoip),

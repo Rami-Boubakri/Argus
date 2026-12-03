@@ -1,4 +1,4 @@
-"""Unit tests for argus.analytics.pipeline (the argus analyze pipeline, ARG-43 and ARG-46)."""
+"""Unit tests for argus.analytics.pipeline (the argus analyze pipeline, ARG-43, ARG-46, ARG-42)."""
 
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ from argus.config import (
     DetectionConfig,
     GeoIPConfig,
     IForestConfig,
+    RandomForestConfig,
     ZScoreConfig,
 )
 from argus.export.jsonl import iter_jsonl, load_alerts, write_alerts, write_events
@@ -145,6 +146,7 @@ def config(
     n_estimators: int = 50,
     random_state: int = 42,
     mitre: dict[str, MitreTechnique] | None = None,
+    random_forest: RandomForestConfig | None = None,
 ) -> ArgusConfig:
     analytics = AnalyticsConfig(
         zscore=ZScoreConfig(threshold=threshold, min_baseline_windows=min_baseline_windows),
@@ -157,6 +159,8 @@ def config(
     )
     if mitre is not None:
         analytics = replace(analytics, mitre=mitre)
+    if random_forest is not None:
+        analytics = replace(analytics, random_forest=random_forest)
     return ArgusConfig(
         detection=DetectionConfig(window_minutes=window_minutes, dedup_minutes=dedup_minutes),
         analytics=analytics,
@@ -1035,3 +1039,117 @@ def test_an_rf_runs_are_reproducible(models: Path) -> None:
     second, _ = classify_random_forest(TARGET, config(), model_dir=models)
 
     assert [a.to_ecs() for a in first] == [a.to_ecs() for a in second]
+
+
+# --- [analytics.random_forest]: model_dir and threshold come from the config (ARG-42) --
+def spy_on_detect(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the threshold every random_forest.detect() call receives."""
+    seen: list[float] = []
+    real_detect = random_forest.detect
+
+    def spy(windows: pd.DataFrame, model: Any, threshold: float = 0.5) -> pd.DataFrame:
+        seen.append(threshold)
+        return real_detect(windows, model, threshold)
+
+    monkeypatch.setattr(random_forest, "detect", spy)
+    return seen
+
+
+def test_classify_reads_model_dir_and_threshold_from_the_configuration(
+    models: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = spy_on_detect(monkeypatch)
+    configured = config(random_forest=RandomForestConfig(model_dir=str(models), threshold=0.8))
+
+    alerts, runs = classify_random_forest(TARGET, configured)
+
+    assert [(r.source, r.trained) for r in rf_runs(runs)] == [("auth", True), ("web", True)]
+    assert flagged(alerts, random_forest.RULE_ID) == {ATTACKER, SCANNER}
+    assert seen == [0.8, 0.8]
+
+
+def test_explicit_model_dir_and_threshold_override_the_configuration(
+    models: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = spy_on_detect(monkeypatch)
+    configured = config(random_forest=RandomForestConfig(model_dir="nothing-here", threshold=0.8))
+
+    _, runs = classify_random_forest(TARGET, configured, model_dir=models, threshold=0.6)
+
+    assert all(r.trained for r in runs)
+    assert seen == [0.6, 0.6]
+
+
+def test_a_configured_model_dir_without_models_skips_the_classifier(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    configured = config(random_forest=RandomForestConfig(model_dir="elsewhere"))
+
+    alerts, runs = classify_random_forest(TARGET, configured)
+
+    assert alerts == []
+    assert [r.trained for r in runs] == [False, False]
+    assert "no model found in elsewhere" in caplog.text
+
+
+def test_analyze_uses_the_configured_model_dir_and_threshold(
+    models: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = spy_on_detect(monkeypatch)
+    configured = config(random_forest=RandomForestConfig(model_dir=str(models), threshold=0.7))
+
+    report = analyze(TARGET, [], configured, GeoIPEnricher(), baseline_events=BASELINE)
+
+    assert all(r.trained for r in rf_runs(report.model_runs))
+    assert report.alerts_by_rule()[random_forest.RULE_ID] >= 2
+    assert seen == [0.7, 0.7]
+
+
+def test_analyze_arguments_override_the_configured_values(
+    models: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = spy_on_detect(monkeypatch)
+    configured = config(random_forest=RandomForestConfig(model_dir="nothing-here", threshold=0.7))
+
+    report = analyze(
+        TARGET,
+        [],
+        configured,
+        GeoIPEnricher(),
+        baseline_events=BASELINE,
+        model_dir=models,
+        rf_threshold=0.95,
+    )
+
+    assert all(r.trained for r in rf_runs(report.model_runs))
+    assert seen == [0.95, 0.95]
+
+
+def test_run_analysis_uses_the_configured_model_dir_and_threshold(
+    models: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = spy_on_detect(monkeypatch)
+    configured = config(random_forest=RandomForestConfig(model_dir=str(models), threshold=0.65))
+
+    report = run_analysis(
+        *write_inputs(Path.cwd(), [])[:2],
+        Path("out.jsonl"),
+        configured,
+        enricher=GeoIPEnricher(),
+    )
+
+    assert all(r.trained for r in rf_runs(report.model_runs))
+    assert seen == [0.65, 0.65]
+
+
+def test_a_bad_configured_threshold_fails_before_any_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pipeline, "build_windows", MagicMock(side_effect=AssertionError))
+    configured = config(random_forest=RandomForestConfig(threshold=0.0))
+
+    with pytest.raises(ValueError, match="threshold"):
+        analyze(TARGET, [], configured, GeoIPEnricher())
+    with pytest.raises(ValueError, match="threshold"):
+        classify_random_forest(TARGET, configured)

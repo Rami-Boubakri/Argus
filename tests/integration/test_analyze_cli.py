@@ -446,7 +446,7 @@ RF_ATTACK_WINDOWS = (5, 12, 20, 33)  # labelled attacks of the training capture
 
 
 def train_models(workspace: Path) -> Path:
-    """Train rf_auth from a labelled capture, as ``argus train`` (ARG-42) will, into ./models."""
+    """Train rf_auth from a labelled capture, like ``argus train`` (ARG-42), into ./models."""
     events = normal_auth(0, BASELINE_WINDOWS)
     users = ("root", "admin", "test", "oracle", "ubuntu", "pi")
     labels = ["source_ip,start_utc,end_utc,attack_type,tool"]
@@ -496,6 +496,39 @@ def test_analyze_with_a_modified_model_skips_the_classifier(workspace: Path) -> 
     assert "AN-RF" not in rule_ids(output_path)
     assert {"SL-AUTH-001", "AN-ZSCORE"} <= set(rule_ids(output_path))
     assert "AN-RF: 0)" in output
+
+
+def test_analyze_reads_model_dir_and_threshold_from_argus_toml(workspace: Path) -> None:
+    """ARG-42 / OI-12: [analytics.random_forest] decides where the models are and what flags."""
+    model_dir = train_models(workspace)
+    model_dir.rename(workspace / "custom-models")
+    config = (workspace / "argus.toml").read_text(encoding="utf-8")
+
+    _, default_output = run_analyze(workspace)  # ./models no longer exists: no AN-RF
+    assert "AN-RF: 0)" in default_output
+
+    section = '[analytics.random_forest]\nmodel_dir = "custom-models"\nthreshold = 0.9\n'
+    config = config.replace(
+        '[analytics.random_forest]\nmodel_dir = "models"\nthreshold = 0.5\n', section
+    )
+    assert section in config
+    (workspace / "argus.toml").write_text(config, encoding="utf-8")
+
+    output_path, output = run_analyze(workspace)
+
+    assert re.search(r"AN-RF: [1-9]", output)
+    assert "AN-RF" in rule_ids(output_path)
+
+
+def test_analyze_rejects_an_invalid_random_forest_threshold(workspace: Path) -> None:
+    (workspace / "argus.toml").write_text(
+        "[analytics.random_forest]\nthreshold = 0\n", encoding="utf-8"
+    )
+
+    result = runner.invoke(app, ["analyze"])
+
+    assert result.exit_code == 1
+    assert "Invalid configuration" in result.output
 
 
 # --- FR-CLI-07: files only, separate processes -------------------------------------
