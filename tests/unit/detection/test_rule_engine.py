@@ -612,3 +612,80 @@ def test_distinct_by_second_burst(
     events.extend(make_event(100 + i * 5, user_name=f"user{i}") for i in range(5))
 
     assert len(evaluate_rule(events, distinct_rule)) == 2
+
+
+@pytest.mark.parametrize(
+    ("agent", "expected"),
+    [
+        ("Nikto/2.5.0", True),
+        ("SQLMAP", True),
+        ("Mozilla/5.0", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_contains_any_matching(
+    agent: str | None,
+    expected: bool,
+) -> None:
+    event = make_event()
+    event.user_agent = agent
+
+    conditions = {
+        "user_agent": {
+            "contains_any": ["nikto", "sqlmap"],
+        },
+    }
+
+    assert matches_event(event, conditions) is expected
+
+
+@pytest.mark.parametrize(
+    "operand",
+    [[], "", None, [" "], [123], ["nikto", None]],
+)
+def test_contains_any_invalid_operand(operand: Any) -> None:
+    event = make_event()
+    event.user_agent = "Nikto"
+
+    assert not matches_event(
+        event,
+        {"user_agent": {"contains_any": operand}},
+    )
+
+
+@pytest.mark.parametrize(
+    ("agent", "url", "dataset", "expected"),
+    [
+        ("Nikto", "/", "apache.access", 1),
+        ("Mozilla", "/suspicious-test", "apache.access", 1),
+        ("Nikto", "/suspicious-test", "apache.access", 1),
+        ("Mozilla", "/", "apache.access", 0),
+        ("Nikto", "/", "system.auth", 0),
+    ],
+)
+def test_match_any_rule(
+    auth_rule: dict[str, Any],
+    agent: str,
+    url: str,
+    dataset: str,
+    expected: int,
+) -> None:
+    auth_rule["match"] = {
+        "dataset": "apache.access",
+        "action": "http_request",
+    }
+    auth_rule["match_any"] = [
+        {"user_agent": {"contains_any": ["nikto"]}},
+        {"url_original": {"contains_any": ["suspicious-test"]}},
+    ]
+    auth_rule["threshold"]["count"] = 1
+
+    event = make_event(
+        dataset=dataset,
+        action="http_request",
+    )
+    event.user_agent = agent
+    event.url_original = url
+
+    assert len(evaluate_rule([event], auth_rule)) == expected

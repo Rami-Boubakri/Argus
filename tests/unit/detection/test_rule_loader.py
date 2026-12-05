@@ -342,6 +342,7 @@ def test_load_rules_skips_invalid_files(
         "SL-AUTH-001",
         "SL-WEB-TEST",
     }
+
     assert "Rejected detection rule" in caplog.text
     assert "invalid.yaml" in caplog.text
 
@@ -556,3 +557,108 @@ def test_load_rules_skips_invalid_extended_rule(
     assert rules[0]["id"] == "SL-AUTH-001"
     assert "Rejected detection rule" in caplog.text
     assert "invalid.yml" in caplog.text
+
+
+# ---------------------------------------------------------
+# WEB RULE OPERATORS (ARG-41)
+# ---------------------------------------------------------
+
+
+def test_load_contains_any_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+) -> None:
+    valid_rule["match"]["user_agent"] = {
+        "contains_any": ["nikto", "sqlmap"],
+    }
+
+    path = write_rule(tmp_path / "valid.yml", valid_rule)
+
+    assert load_rule(path) == valid_rule
+
+
+@pytest.mark.parametrize(
+    "operand",
+    [
+        [],
+        None,
+        "nikto",
+        [""],
+        ["   "],
+        [123],
+        ["nikto", None],
+        ["nikto", "nikto"],
+    ],
+)
+def test_invalid_contains_any_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+    operand: Any,
+) -> None:
+    valid_rule["match"]["user_agent"] = {
+        "contains_any": operand,
+    }
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)
+
+
+def test_load_match_any_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+) -> None:
+    valid_rule["match"] = {
+        "dataset": "apache.access",
+        "action": "http_request",
+    }
+
+    valid_rule["match_any"] = [
+        {"user_agent": {"contains_any": ["nikto"]}},
+        {"url_original": {"contains_any": ["../"]}},
+    ]
+
+    path = write_rule(tmp_path / "valid.yml", valid_rule)
+
+    assert load_rule(path) == valid_rule
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        [],
+        None,
+        {},
+        [{}],
+        ["nikto"],
+        [{"unknown_field": "value"}],
+        [{"user_agent": {"contains_any": []}}],
+    ],
+)
+def test_invalid_match_any_condition(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+    condition: Any,
+) -> None:
+    valid_rule["match_any"] = condition
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)
+
+
+def test_combined_string_operators_rejected(
+    tmp_path: Path,
+    valid_rule: dict[str, Any],
+) -> None:
+    valid_rule["match"]["user_agent"] = {
+        "contains": "nikto",
+        "contains_any": ["sqlmap"],
+    }
+
+    path = write_rule(tmp_path / "invalid.yml", valid_rule)
+
+    with pytest.raises(RuleValidationError):
+        load_rule(path)

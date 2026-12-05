@@ -1,0 +1,22 @@
+id: SL-WEB-003
+name: Repeated HTTP 404 Responses
+description: Detects a burst of HTTP 404 responses from requests made by the same source IP.
+ruleset: argus-web
+score: 55
+
+mitre:
+  tactic_id: TA0043
+  tactic_name: Reconnaissance
+  technique_id: T1595.003
+  technique_name: Wordlist Scanning
+
+match:
+  dataset: apache.access
+  action: http_request
+  http_status_code: 404
+
+threshold:
+  count: 10
+  window_seconds: 60
+  group_by:
+    - source_ip
