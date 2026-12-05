@@ -21,14 +21,28 @@ def matches_event(event: Event, conditions: dict[str, Any]) -> bool:
             return False
 
         if isinstance(expected, dict):
-            substring = expected.get("contains")
+            if not isinstance(actual, str):
+                return False
 
-            if (
-                not isinstance(actual, str)
-                or not isinstance(substring, str)
-                or not substring.strip()
-                or substring not in actual
-            ):
+            if set(expected) == {"contains_any"}:
+                substrings = expected["contains_any"]
+                if (
+                    not isinstance(substrings, list)
+                    or not substrings
+                    or not all(isinstance(value, str) and value.strip() for value in substrings)
+                ):
+                    return False
+                if not any(value.casefold() in actual.casefold() for value in substrings):
+                    return False
+            elif set(expected) == {"contains"}:
+                substring = expected["contains"]
+                if (
+                    not isinstance(substring, str)
+                    or not substring.strip()
+                    or substring not in actual
+                ):
+                    return False
+            else:
                 return False
 
         elif actual != expected:
@@ -126,6 +140,10 @@ def evaluate_rule(
 
     for event in ordered_events:
         primary_match = matches_event(event, rule["match"])
+        if primary_match and "match_any" in rule:
+            primary_match = any(
+                matches_event(event, conditions) for conditions in rule["match_any"]
+            )
         secondary_match = followed_by is not None and matches_event(event, followed_by)
 
         if not primary_match and not secondary_match:

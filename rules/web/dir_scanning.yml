@@ -1,0 +1,22 @@
+id: SL-WEB-001
+name: Web Directory Scanning
+description: Detects rapid requests to distinct URLs from the same source IP.
+ruleset: argus-web
+score: 65
+
+mitre:
+  tactic_id: TA0043
+  tactic_name: Reconnaissance
+  technique_id: T1595.003
+  technique_name: Wordlist Scanning
+
+match:
+  dataset: apache.access
+  action: http_request
+
+threshold:
+  count: 20
+  window_seconds: 60
+  group_by:
+    - source_ip
+  distinct_by: url_original

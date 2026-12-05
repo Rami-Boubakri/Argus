@@ -1,0 +1,44 @@
+id: SL-WEB-002
+name: Suspicious HTTP Requests
+description: Detects known scanner user agents or suspicious injection patterns in HTTP URLs.
+ruleset: argus-web
+score: 75
+
+mitre:
+  tactic_id: TA0043
+  tactic_name: Reconnaissance
+  technique_id: T1595.002
+  technique_name: Vulnerability Scanning
+
+match:
+  dataset: apache.access
+  action: http_request
+
+match_any:
+  - user_agent:
+      contains_any:
+        - nikto
+        - sqlmap
+        - gobuster
+        - dirbuster
+        - dirb/
+        - ffuf
+        - nuclei
+        - wpscan
+        - feroxbuster
+
+  - url_original:
+      contains_any:
+        - "../"
+        - "%2e%2e"
+        - "union select"
+        - "union%20select"
+        - "union+select"
+        - "<script"
+        - "%3cscript"
+
+threshold:
+  count: 1
+  window_seconds: 60
+  group_by:
+    - id

@@ -1,0 +1,36 @@
+id: SL-WEB-004
+name: Sensitive Web Path Access
+description: Detects HTTP requests targeting potentially sensitive web resources.
+ruleset: argus-web
+score: 70
+
+mitre:
+  tactic_id: TA0043
+  tactic_name: Reconnaissance
+  technique_id: T1595.003
+  technique_name: Wordlist Scanning
+
+match:
+  dataset: apache.access
+  action: http_request
+  url_original:
+    contains_any:
+      - "/.env"
+      - "/.git"
+      - "/admin"
+      - "/wp-login"
+      - "/wp-admin"
+      - "/phpmyadmin"
+      - "/xmlrpc"
+      - "/config"
+      - "/backup"
+      - "/server-status"
+      - "/cgi-bin"
+      - "/etc/passwd"
+      - "/.htaccess"
+
+threshold:
+  count: 1
+  window_seconds: 60
+  group_by:
+    - id
