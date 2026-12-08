@@ -6,11 +6,12 @@
 
 Rule-based detection mapped to MITRE ATT&CK · Statistical and machine-learning anomaly detection · ECS-normalized events · Self-contained HTML incident reports
 
-[CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
-Python
-Schema
-MITRE ATT&#38;CK
-Coverage
+[![CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml/badge.svg)](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11-blue)
+![Schema](https://img.shields.io/badge/schema-ECS-005571)
+![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK-red)
+![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
 </div>
 
