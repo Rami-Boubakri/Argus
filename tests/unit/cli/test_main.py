@@ -81,17 +81,6 @@ def test_detect_requires_log_directory() -> None:
     assert result.exit_code == 2
 
 
-@pytest.mark.parametrize(
-    "command",
-    ["report"],
-)
-def test_future_command_placeholder(command: str) -> None:
-    result = runner.invoke(main.app, [command])
-
-    assert result.exit_code == 1
-    assert "not implemented yet" in result.output
-
-
 def test_validate_paths_accepts_valid_paths(
     paths: dict[str, Path],
 ) -> None:
