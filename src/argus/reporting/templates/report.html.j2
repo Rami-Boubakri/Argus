@@ -24,6 +24,15 @@
   .sev-medium { background: #fffbea; color: #8d2b0b; }
   .sev-high { background: #ffe3e3; color: #ab091e; }
   .sev-critical { background: #610316; color: #ffffff; }
+  article.evidence { border: 1px solid #d9e2ec; border-radius: 0.4rem; padding: 0.25rem 1rem 0.75rem 1rem; margin: 1rem 0; }
+  article.evidence h3 { margin-top: 0.75rem; }
+  dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1.5rem; margin: 0.5rem 0; }
+  dl.facts dt { font-weight: bold; color: #486581; }
+  dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+  details { margin-top: 0.5rem; }
+  summary { cursor: pointer; font-weight: bold; }
+  pre.raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; }
+  .cut { color: #ab091e; font-style: italic; }
   footer { margin-top: 2rem; font-size: 0.8rem; }
 </style>
 </head>
@@ -176,6 +185,70 @@
   </table>
 {% else %}
   <p class="empty">No alerts were found in {{ report.alerts_file }}.</p>
+{% endif %}
+</section>
+
+<section id="evidence">
+  <h2>Alert evidence</h2>
+{% if report.evidence %}
+  <p class="muted">
+    One card per alert, in the same order as the table. Raw log lines are untrusted: they are
+    shown as plain text, invisible characters appear as escapes such as \x1b, and a long line is
+    cut with a note. Open the evidence of an alert to read its events.
+  </p>
+{% for item in report.evidence %}
+  <article class="evidence" id="evidence-{{ item.row.alert_id }}">
+    <h3><span class="sev sev-{{ item.row.severity }}">{{ item.row.severity }}</span> {{ item.row.rule_id }} &ndash; {{ item.row.rule_name }}</h3>
+    <dl class="facts">
+      <dt>Alert ID</dt><dd>{{ item.row.alert_id }}</dd>
+      <dt>Rule / model</dt><dd>{{ item.row.rule_id }} ({{ item.ruleset }})</dd>
+      <dt>Name</dt><dd>{{ item.row.rule_name }}</dd>
+      <dt>Detection type</dt><dd>{{ item.row.detection_type }}</dd>
+      <dt>Score</dt><dd>{{ item.row.score }} ({{ item.row.severity }})</dd>
+      <dt>MITRE tactic</dt><dd>{{ item.mitre_tactic }}</dd>
+      <dt>MITRE technique</dt><dd>{{ item.mitre_technique }}</dd>
+      <dt>Source IP</dt><dd>{{ item.row.source_ip }} ({{ item.network }})</dd>
+      <dt>Country</dt><dd>{{ item.country }}</dd>
+      <dt>ASN organisation</dt><dd>{{ item.asn }}</dd>
+      <dt>Start</dt><dd>{{ item.row.start }}</dd>
+      <dt>End</dt><dd>{{ item.row.end }}</dd>
+      <dt>Occurrences</dt><dd>{{ item.occurrences }} (merged repeats: {{ item.row.duplicate_count }})</dd>
+      <dt>Description</dt><dd>{{ item.description }}{% if item.description_omitted %} <span class="cut">&hellip; [{{ item.description_omitted }} more characters not shown]</span>{% endif %}</dd>
+    </dl>
+    <details{% if item.expanded %} open{% endif %}>
+      <summary>Evidence events ({{ item.row.event_count }}{% if item.hidden_events %}, first {{ item.events | length }} shown{% endif %})</summary>
+      <table class="events">
+        <thead>
+          <tr>
+            <th scope="col">Time</th>
+            <th scope="col">Event ID</th>
+            <th scope="col">Dataset / action</th>
+            <th scope="col">Source IP</th>
+            <th scope="col">User</th>
+            <th scope="col">event.original</th>
+          </tr>
+        </thead>
+        <tbody>
+{% for event in item.events %}
+          <tr>
+            <td>{{ event.time }}</td>
+            <td>{{ event.event_id }}</td>
+            <td>{{ event.dataset }} / {{ event.action }}</td>
+            <td>{{ event.source_ip }}</td>
+            <td>{{ event.user_name }}</td>
+            <td><pre class="raw">{{ event.original }}</pre>{% if event.original_omitted %}<span class="cut">&hellip; [{{ event.original_omitted }} more characters not shown]</span>{% endif %}</td>
+          </tr>
+{% endfor %}
+        </tbody>
+      </table>
+{% if item.hidden_events %}
+      <p class="cut">{{ item.hidden_events }} more event(s) of this alert are not shown (showing the first {{ item.events | length }}).</p>
+{% endif %}
+    </details>
+  </article>
+{% endfor %}
+{% else %}
+  <p class="empty">No evidence to show.</p>
 {% endif %}
 </section>
 

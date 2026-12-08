@@ -6,7 +6,7 @@ reads files and only writes one file:
     events.jsonl            (written by argus detect)
     alerts.enriched.jsonl   (written by argus analyze)
         -> alerts re-attached to their evidence events
-        -> one ReportData snapshot (counts, time span, summary, alert rows)
+        -> one ReportData snapshot (counts, time span, summary, alert rows, evidence)
         -> Jinja2 template reporting/templates/report.html.j2
         -> report.html      (by default reports/report.html, gitignored)
 
@@ -18,14 +18,28 @@ repeats merged into them). The same IP can appear in several alerts on purpose: 
 detectors flag the same attack, and deduplication keys on the rule, so those alerts are
 kept apart.
 
+Evidence (ARG-53, FR-RPT-03): after the alert table, every alert gets a card with what an
+analyst needs to check it: rule or model id and name, detection type, score and severity,
+MITRE tactic and technique (``-`` when the alert has none), the source IP with its country
+and ASN organisation or the word "internal", the start and end times, and the contributing
+events with their raw ``event.original`` line in an expandable ``<details>`` element (no
+script needed). The first alert is open, the others are closed.
+
+Untrusted content (AS-06, NFR-SEC-05): everything taken from a log is text, never markup.
+Besides Jinja2 autoescaping, the evidence text is made harmless to read: control and
+invisible formatting characters (an ESC byte, a line break, a right-to-left override, a lone
+surrogate) are replaced by visible escapes such as ``\\x1b``, a raw line longer than
+``MAX_ORIGINAL_CHARS`` is cut and says how many characters are not shown, and an alert shows
+at most ``MAX_EVIDENCE_EVENTS`` events and says how many more exist.
+
 Self-contained (FR-RPT-01, IF-UI-03): the template inlines its CSS and has no script,
 no image, no font and no link to any other file or server. A Content-Security-Policy
 meta tag (``default-src 'none'``) also tells the browser to refuse anything external,
 so the report opens offline and cannot call home.
 
 Escaping (NFR-SEC-05, threat T-03): the Jinja2 environment is created with
-``autoescape=True`` for every template, so text taken from logs (rule names, IPs and,
-later, raw log lines) is always HTML-escaped. The template never uses the ``safe``
+``autoescape=True`` for every template, so text taken from logs (rule names, IPs and
+raw log lines) is always HTML-escaped. The template never uses the ``safe``
 filter. ``StrictUndefined`` turns a typo in a template variable into an error instead
 of an empty cell.
 
@@ -39,6 +53,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -48,18 +63,26 @@ from typing import Any
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
+from argus.analytics.geoip import is_internal
 from argus.export.jsonl import alert_from_ecs, iter_jsonl, read_events
 from argus.models.schema import Alert, DetectionType, Event, Severity
 
 __all__ = [
     "DEFAULT_REPORT_PATH",
     "DETECTION_TYPE_ORDER",
+    "MAX_DESCRIPTION_CHARS",
+    "MAX_EVIDENCE_EVENTS",
+    "MAX_FIELD_CHARS",
+    "MAX_ORIGINAL_CHARS",
+    "NOT_AVAILABLE",
     "REPORT_TITLE",
     "SEVERITY_ORDER",
     "TEMPLATE_NAME",
     "TOP_SOURCES_LIMIT",
     "UNKNOWN_SOURCE",
+    "AlertEvidence",
     "AlertRow",
+    "EvidenceEvent",
     "ReportAlert",
     "ReportData",
     "SourceSummary",
@@ -69,6 +92,7 @@ __all__ = [
     "format_timestamp",
     "read_report_alerts",
     "render_report",
+    "visible_text",
     "write_report",
 ]
 
@@ -81,6 +105,10 @@ TEMPLATE_NAME = "report.html.j2"
 REPORT_TITLE = "Argus security report"
 ENCODING = "utf-8"
 
+# Characters shown as escapes by visible_text(): control, invisible format, surrogate,
+# line separator and paragraph separator (Unicode general categories).
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
 # Fixed display order of the summary (most serious first). Every entry always shows.
 SEVERITY_ORDER: tuple[str, ...] = (
     Severity.CRITICAL.value,
@@ -91,6 +119,15 @@ SEVERITY_ORDER: tuple[str, ...] = (
 DETECTION_TYPE_ORDER: tuple[str, ...] = (DetectionType.RULE.value, DetectionType.ANOMALY.value)
 TOP_SOURCES_LIMIT = 10
 UNKNOWN_SOURCE = "-"  # alerts without a source IP are grouped under this label
+
+# Evidence (ARG-53). Limits keep one hostile or huge log line from making the report unusable.
+NOT_AVAILABLE = "-"  # shown for a value an alert does not have (no MITRE, no country, no ASN)
+MAX_EVIDENCE_EVENTS = 50  # evidence events listed per alert; the rest is counted, not shown
+MAX_ORIGINAL_CHARS = 2000  # characters of one raw event.original line
+MAX_DESCRIPTION_CHARS = 1000  # characters of the rule or model description
+MAX_FIELD_CHARS = 200  # characters of any other text taken from an event
+NETWORK_INTERNAL = "internal"  # source IP that is not a public internet address
+NETWORK_PUBLIC = "public"
 
 
 # ---------------------------------------------------------------------------
@@ -123,6 +160,50 @@ class AlertRow:
     end: str
     event_count: int
     duplicate_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceEvent:
+    """One event that contributed to an alert. All text is already safe to read.
+
+    ``original`` is the raw log line (``event.original``) with invisible characters shown
+    as escapes and cut at ``MAX_ORIGINAL_CHARS``; ``original_omitted`` is how many
+    characters of the line are not shown (0 = the whole line is there).
+    """
+
+    event_id: str
+    time: str
+    dataset: str
+    action: str
+    source_ip: str
+    user_name: str
+    original: str
+    original_omitted: int
+
+
+@dataclass(frozen=True, slots=True)
+class AlertEvidence:
+    """Everything the evidence card of one alert shows (ARG-53, FR-RPT-03).
+
+    ``row`` repeats the fields of the alert table (rule, type, score, severity, source IP,
+    start, end, repeats). ``network`` is "internal", "public" or "-" (no source IP).
+    ``events`` holds at most ``MAX_EVIDENCE_EVENTS`` events, oldest first;
+    ``hidden_events`` is how many more the alert has.
+    """
+
+    row: AlertRow
+    ruleset: str
+    description: str
+    description_omitted: int
+    mitre_tactic: str
+    mitre_technique: str
+    network: str
+    country: str
+    asn: str
+    occurrences: int
+    events: tuple[EvidenceEvent, ...]
+    hidden_events: int
+    expanded: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +246,7 @@ class ReportData:
     by_rule: tuple[SummaryCount, ...]
     top_sources: tuple[SourceSummary, ...]
     source_count: int
+    evidence: tuple[AlertEvidence, ...]
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +273,83 @@ def _row(item: ReportAlert) -> AlertRow:
         end=format_timestamp(alert.end),
         event_count=alert.event_count,
         duplicate_count=item.duplicate_count,
+    )
+
+
+def visible_text(text: str) -> str:
+    """Make untrusted text readable and harmless: show invisible characters as escapes.
+
+    Control characters (line breaks, ESC, NUL...), invisible formatting characters
+    (zero-width and right-to-left overrides), line and paragraph separators and lone
+    surrogates become ``\\n``, ``\\x1b``, ``\\u202e``... Everything else, accents and
+    emoji included, is kept. A backslash that was already in the text is kept as it is.
+    """
+    named = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    parts: list[str] = []
+    for char in text:
+        if unicodedata.category(char) not in _INVISIBLE_CATEGORIES:
+            parts.append(char)
+        elif char in named:
+            parts.append(named[char])
+        else:
+            code = ord(char)
+            if code <= 0xFF:
+                parts.append(f"\\x{code:02x}")
+            elif code <= 0xFFFF:
+                parts.append(f"\\u{code:04x}")
+            else:
+                parts.append(f"\\U{code:08x}")
+    return "".join(parts)
+
+
+def _clip(text: str, limit: int) -> tuple[str, int]:
+    """The safe text cut at ``limit`` characters, and how many characters were left out."""
+    return visible_text(text[:limit]), max(0, len(text) - limit)
+
+
+def _evidence_event(event: Event) -> EvidenceEvent:
+    original, omitted = _clip(event.original, MAX_ORIGINAL_CHARS)
+    return EvidenceEvent(
+        event_id=_clip(event.id, MAX_FIELD_CHARS)[0],
+        time=format_timestamp(event.timestamp),
+        dataset=_clip(event.dataset, MAX_FIELD_CHARS)[0],
+        action=_clip(event.action, MAX_FIELD_CHARS)[0],
+        source_ip=_clip(event.source_ip or NOT_AVAILABLE, MAX_FIELD_CHARS)[0],
+        user_name=_clip(event.user_name or NOT_AVAILABLE, MAX_FIELD_CHARS)[0],
+        original=original,
+        original_omitted=omitted,
+    )
+
+
+def _network(source_ip: str | None) -> str:
+    if source_ip is None:
+        return NOT_AVAILABLE
+    return NETWORK_INTERNAL if is_internal(source_ip) else NETWORK_PUBLIC
+
+
+def _evidence(item: ReportAlert, *, expanded: bool) -> AlertEvidence:
+    alert = item.alert
+    description, description_omitted = _clip(alert.rule_description, MAX_DESCRIPTION_CHARS)
+    mitre = alert.mitre
+    ordered = sorted(alert.events, key=lambda event: (event.timestamp, event.id))
+    return AlertEvidence(
+        row=_row(item),
+        ruleset=_clip(alert.ruleset, MAX_FIELD_CHARS)[0],
+        description=description,
+        description_omitted=description_omitted,
+        mitre_tactic=NOT_AVAILABLE
+        if mitre is None
+        else _clip(f"{mitre.tactic_id} {mitre.tactic_name}", MAX_FIELD_CHARS)[0],
+        mitre_technique=NOT_AVAILABLE
+        if mitre is None
+        else _clip(f"{mitre.technique_id} {mitre.technique_name}", MAX_FIELD_CHARS)[0],
+        network=_network(alert.source_ip),
+        country=alert.geo_country_iso or NOT_AVAILABLE,
+        asn=_clip(alert.as_org_name or NOT_AVAILABLE, MAX_FIELD_CHARS)[0],
+        occurrences=_occurrences(item),
+        events=tuple(_evidence_event(event) for event in ordered[:MAX_EVIDENCE_EVENTS]),
+        hidden_events=max(0, len(ordered) - MAX_EVIDENCE_EVENTS),
+        expanded=expanded,
     )
 
 
@@ -274,7 +433,8 @@ def build_report_data(
     (highest first), then by start time, rule id and alert id, so the same input
     always gives the same report. The summary (ARG-54) counts alerts and occurrences
     by severity, by detection type and by rule or model id, and keeps the
-    ``TOP_SOURCES_LIMIT`` busiest source IPs.
+    ``TOP_SOURCES_LIMIT`` busiest source IPs. ``evidence`` (ARG-53) has one entry per alert,
+    in the same order as ``alerts``.
     """
     event_count = 0
     first: datetime | None = None
@@ -308,6 +468,7 @@ def build_report_data(
         by_rule=_by_rule(ordered),
         top_sources=top_sources,
         source_count=source_count,
+        evidence=tuple(_evidence(item, expanded=index == 0) for index, item in enumerate(ordered)),
     )
 
 
@@ -365,12 +526,16 @@ def render_report(data: ReportData, *, environment: Environment | None = None) -
 
 
 def _write_text_atomic(path: Path, text: str) -> None:
-    """Write UTF-8 text with LF line ends through a temporary file and a rename."""
+    """Write UTF-8 text with LF line ends through a temporary file and a rename.
+
+    A lone surrogate (it cannot be encoded) is written as ``\\udXXX`` text instead of
+    stopping the run (NFR-REL-01).
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         with temp.open("xb") as f:  # binary: no "\r\n" on Windows
-            f.write(text.encode(ENCODING))
+            f.write(text.encode(ENCODING, errors="backslashreplace"))
             f.flush()
             os.fsync(f.fileno())
         os.replace(temp, path)

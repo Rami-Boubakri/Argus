@@ -258,6 +258,7 @@ def test_build_with_no_events_and_no_alerts() -> None:
         by_rule=(),
         top_sources=(),
         source_count=0,
+        evidence=(),
     )
 
 
