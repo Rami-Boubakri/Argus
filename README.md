@@ -1,10 +1,9 @@
-
 # Argus
 
-[![CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml/badge.svg)](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11-blue)
-![Schema](https://img.shields.io/badge/schema-ECS-005571)
-![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK-red)
+[CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
+Python
+Schema
+MITRE ATT&#38;CK
 
 **Lightweight Python SIEM and intrusion detection system with MITRE ATT&CK-mapped rules and ML anomaly detection.**
 
@@ -15,7 +14,7 @@ detects suspicious activity with YAML rules mapped to MITRE ATT&CK,
 flags anomalies with Z-score, Isolation Forest and Random Forest,
 and enriches alerts with deduplication and GeoIP.
 
-The intended reporting output is a standalone HTML incident report.
+The results are presented in a standalone HTML incident report.
 
 > 🚧 Work in progress, university project (2026).
 
@@ -28,10 +27,11 @@ The intended reporting output is a standalone HTML incident report.
 - **Anomaly detection:** per-IP feature windows, Z-score, Isolation Forest
   and supervised Random Forest.
 - **Enrichment:** GeoIP country and ASN, alert deduplication.
-- **Reporting:** standalone HTML incident report (planned).
+- **Reporting:** standalone, self-contained HTML incident report
+  (one file, no scripts, works offline).
 - **Validation:** synthetic detection fixtures, unit and integration tests,
-  and existing Ubuntu lab captures. Full attack-capture evaluation remains
-  to be completed.
+  an end-to-end demonstration on seeded sample logs, and existing Ubuntu
+  lab captures. Full attack-capture evaluation remains to be completed.
 
 ## Authentication detection rules
 
@@ -291,8 +291,9 @@ flowchart LR
     G --> H[report.html]
 ```
 
-The diagram represents the intended complete detection, analytics
-and reporting architecture.
+The three commands run as separate processes and exchange data only
+through the files named in their options. The complete chain is
+demonstrated end to end in [Quick demo](#quick-demo).
 
 ## Quick start
 
@@ -311,7 +312,33 @@ uv run argus --help
 uv run argus detect --help
 uv run argus train --help
 uv run argus analyze --help
+uv run argus report --help
 ```
+
+## Quick demo
+
+Run the whole pipeline (detect, analyze, report) on synthetic sample logs,
+from the repository root:
+
+```bash
+uv sync --locked
+uv run python scripts/demo_pipeline.py
+```
+
+The script writes seeded sample logs (an SSH brute force, a Nikto-like
+web scan, normal traffic and a few malformed lines), runs `argus detect`,
+`argus analyze` and `argus report` in separate processes, prints each step
+and its run time, and then runs `argus analyze` again from the saved files
+to confirm the result is identical.
+
+Everything is written to `scratch/demo-e2e/`, which git ignores. Open
+`scratch/demo-e2e/report.html` in a browser, or add `--open` to the command.
+The run times are saved in `scratch/demo-e2e/run-times.json`.
+
+On Windows, prefix the command with `PYTHONIOENCODING=utf-8` in Git Bash
+if the console cannot display the output characters.
+
+Steps, expected output and what to look for: [docs/demo.md](docs/demo.md).
 
 ### Detect command
 
@@ -413,6 +440,29 @@ valid records. Empty input directories produce empty JSONL output files.
 Existing output files are replaced on successful individual writes.
 The two output files are not written as a single atomic transaction.
 
+### Report command
+
+The report command turns the events and the enriched alerts into a
+standalone HTML incident report:
+
+```bash
+uv run argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.html
+```
+
+| Option | Description | Default |
+|---|---|---|
+| `--events` | Normalized events JSONL file | `data/events.jsonl` |
+| `--alerts` | Enriched alerts JSONL file from `argus analyze` | `data/alerts.enriched.jsonl` |
+| `-o`, `--output` | HTML report file | `reports/report.html` |
+
+The report contains a summary by severity and by detection type, an alert
+table, and one card per alert with its contributing raw log lines. It is a
+single file with no scripts or external resources and works offline.
+
+A missing input file is a runtime error (exit code 1). An output path that
+is a directory, one of the inputs or the configuration file is rejected as
+an invalid argument (exit code 2).
+
 ### CLI implementation status
 
 | Command | Status |
@@ -420,26 +470,31 @@ The two output files are not written as a single atomic transaction.
 | `detect` | Implemented |
 | `train` | Implemented |
 | `analyze` | Implemented |
-| `report` | Placeholder |
-
-The reporting command will be completed in its respective Jira stories.
+| `report` | Implemented |
 
 ### CLI validation
 
 Run the CLI unit and integration tests:
 
 ```bash
-uv run pytest tests/unit/cli tests/integration/test_detect_cli.py --no-cov
+uv run pytest tests/unit/cli tests/integration/test_detect_cli.py tests/integration/test_report_cli.py --no-cov
 ```
 
 The tests cover command registration, arguments, path validation,
 pipeline orchestration, malformed records, empty inputs, default options,
 JSONL serialization and alert event references.
 
+The end-to-end demonstration is covered by its own integration test:
+
+```bash
+uv run pytest tests/integration/test_end_to_end_demo.py --no-cov
+```
+
 The detect command has also been validated against existing Ubuntu lab
 captures containing SSH authentication, Apache access and syslog records.
 
-Standardized runtime error handling and exit codes are tracked in ARG-35.
+Runtime error handling and exit codes are described in
+[CLI conventions](#cli-conventions-arg-35).
 
 ## Development
 
@@ -466,6 +521,9 @@ rules/
   auth/        authentication detection rules
   web/         web detection rules
 lab/           attack lab scripts and ground truth
+  sample/      seeded sample log generator for the demo
+scripts/       end-to-end demo script
+docs/          project documentation
 tests/
   fixtures/    synthetic log fixtures
   unit/        unit tests
