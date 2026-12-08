@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="Argus">
+<title>{{ report.title }}</title>
+<style>
+  body { font-family: system-ui, "Segoe UI", Arial, sans-serif; margin: 2rem; color: #1f2933; }
+  h1 { margin-bottom: 0.25rem; }
+  h2 { margin-top: 2rem; border-bottom: 2px solid #d9e2ec; padding-bottom: 0.25rem; }
+  .muted { color: #616e7c; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+  th, td { border: 1px solid #d9e2ec; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  th { background: #f0f4f8; }
+  table.overview { width: auto; }
+  td.num { text-align: right; }
+  .sev { font-weight: bold; padding: 0.1rem 0.4rem; border-radius: 0.25rem; }
+  .sev-low { background: #e3f8ff; color: #035388; }
+  .sev-medium { background: #fffbea; color: #8d2b0b; }
+  .sev-high { background: #ffe3e3; color: #ab091e; }
+  .sev-critical { background: #610316; color: #ffffff; }
+  footer { margin-top: 2rem; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ report.title }}</h1>
+  <p class="muted">Generated {{ report.generated_at }}</p>
+</header>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <table class="overview">
+    <tr><th scope="row">Events file</th><td>{{ report.events_file }}</td></tr>
+    <tr><th scope="row">Alerts file</th><td>{{ report.alerts_file }}</td></tr>
+    <tr><th scope="row">Events analysed</th><td class="num">{{ report.event_count }}</td></tr>
+    <tr><th scope="row">First event</th><td>{{ report.first_event or "-" }}</td></tr>
+    <tr><th scope="row">Last event</th><td>{{ report.last_event or "-" }}</td></tr>
+    <tr><th scope="row">Alerts</th><td class="num">{{ report.alert_count }}</td></tr>
+    <tr><th scope="row">Occurrences (incl. merged repeats)</th><td class="num">{{ report.occurrence_count }}</td></tr>
+  </table>
+</section>
+
+<section id="alerts">
+  <h2>Alerts</h2>
+{% if report.alerts %}
+  <table class="alerts">
+    <thead>
+      <tr>
+        <th scope="col">Severity</th>
+        <th scope="col">Score</th>
+        <th scope="col">Rule / model</th>
+        <th scope="col">Name</th>
+        <th scope="col">Type</th>
+        <th scope="col">Source IP</th>
+        <th scope="col">Start</th>
+        <th scope="col">End</th>
+        <th scope="col">Events</th>
+        <th scope="col">Repeats</th>
+      </tr>
+    </thead>
+    <tbody>
+{% for row in report.alerts %}
+      <tr class="alert" id="alert-{{ row.alert_id }}">
+        <td><span class="sev sev-{{ row.severity }}">{{ row.severity }}</span></td>
+        <td class="num">{{ row.score }}</td>
+        <td>{{ row.rule_id }}</td>
+        <td>{{ row.rule_name }}</td>
+        <td>{{ row.detection_type }}</td>
+        <td>{{ row.source_ip }}</td>
+        <td>{{ row.start }}</td>
+        <td>{{ row.end }}</td>
+        <td class="num">{{ row.event_count }}</td>
+        <td class="num">{{ row.duplicate_count }}</td>
+      </tr>
+{% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="empty">No alerts were found in {{ report.alerts_file }}.</p>
+{% endif %}
+</section>
+
+<footer class="muted">
+  Argus report. Self-contained: no scripts, no external resources.
+</footer>
+</body>
+</html>

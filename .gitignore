@@ -228,3 +228,4 @@ Thumbs.db
 data/
 reports/
 *.mmdb
+models/
