@@ -1,449 +1,226 @@
+<div align="center">
+
 # Argus
+
+**Lightweight log-based SIEM and intrusion detection engine, written in Python.**
+
+Rule-based detection mapped to MITRE ATT&CK · Statistical and machine-learning anomaly detection · ECS-normalized events · Self-contained HTML incident reports
 
 [CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
 Python
 Schema
 MITRE ATT&#38;CK
+Coverage
 
-**Lightweight Python SIEM and intrusion detection system with MITRE ATT&CK-mapped rules and ML anomaly detection.**
+</div>
 
-Argus parses Linux authentication, Apache access and syslog records,
-normalizes them to the
-[Elastic Common Schema (ECS)](https://www.elastic.co/guide/en/ecs/current/index.html),
-detects suspicious activity with YAML rules mapped to MITRE ATT&CK,
-flags anomalies with Z-score, Isolation Forest and Random Forest,
-and enriches alerts with deduplication and GeoIP.
+---
 
-The results are presented in a standalone HTML incident report.
+> **Project status:** active development, academic engineering project (TEK-UP, 2026).
+> The full pipeline (`detect` → `analyze` → `report`) is implemented and runs end to end.
+> Evaluation against real attack captures is in progress.
 
-> 🚧 Work in progress, university project (2026).
+## Table of contents
 
-## Features
+- [Overview](#overview)
+- [Key capabilities](#key-capabilities)
+- [Architecture](#architecture)
+- [Getting started](#getting-started)
+- [Quick demo](#quick-demo)
+- [CLI reference](#cli-reference)
+- [Detection content](#detection-content)
+- [Anomaly detection](#anomaly-detection)
+- [Enrichment and deduplication](#enrichment-and-deduplication)
+- [Incident reporting](#incident-reporting)
+- [Configuration](#configuration)
+- [Data contracts](#data-contracts)
+- [Validation](#validation)
+- [Limitations](#limitations)
+- [Security and responsible use](#security-and-responsible-use)
+- [Roadmap](#roadmap)
+- [Development](#development)
+- [Project structure](#project-structure)
+- [Authors](#authors)
+- [License](#license)
+- [References](#references)
 
-- **Ingestion:** SSH authentication, Apache access and syslog records,
-  normalized to ECS with timestamps in UTC.
-- **Rule-based detection:** YAML rules with MITRE ATT&CK technique IDs
-  and 0–100 risk scores.
-- **Anomaly detection:** per-IP feature windows, Z-score, Isolation Forest
-  and supervised Random Forest.
-- **Enrichment:** GeoIP country and ASN, alert deduplication.
-- **Reporting:** standalone, self-contained HTML incident report
-  (one file, no scripts, works offline).
-- **Validation:** synthetic detection fixtures, unit and integration tests,
-  an end-to-end demonstration on seeded sample logs, and existing Ubuntu
-  lab captures. Full attack-capture evaluation remains to be completed.
+## Overview
 
-## Authentication detection rules
+Argus ingests Linux authentication, Apache access and syslog records, normalizes them
+to the [Elastic Common Schema (ECS)](https://www.elastic.co/guide/en/ecs/current/index.html),
+and analyses them in two complementary layers:
 
-The authentication ruleset (`rules/auth/`) evaluates normalized SSH events
-using the sliding-window rule engine.
+1. **Signature layer:** declarative YAML detection rules, each mapped to a MITRE ATT&CK
+   technique and assigned a 0–100 risk score.
+2. **Behavioural layer:** per-source feature windows scored by a Z-score model, an
+   Isolation Forest and a supervised Random Forest.
 
-All four rules use the `argus-auth` ruleset and the MITRE ATT&CK
-Credential Access tactic (TA0006).
+Alerts from both layers are deduplicated, enriched with GeoIP context and presented in a
+standalone HTML incident report that an analyst can open offline.
 
-| Rule ID | Detection condition | Score | Severity | MITRE technique |
-|---|---|---:|---|---|
-| SL-AUTH-001 | Five failed SSH logins from one IP within 60 seconds | 73 | High | T1110 |
-| SL-AUTH-002 | Failed SSH login targeting an invalid username | 45 | Medium | T1110 |
-| SL-AUTH-003 | Five failed SSH logins followed by a success from one IP within 60 seconds | 85 | High | T1110 |
-| SL-AUTH-004 | Failed SSH logins across five distinct usernames from one IP within 60 seconds | 75 | High | T1110.003 |
+Argus is designed for small environments, security labs and teaching: it runs from a
+single command line, needs no server or database, and every stage can be inspected,
+replayed and tested in isolation.
 
-## Web detection rules
+## Key capabilities
 
-The web ruleset (`rules/web/`) evaluates normalized Apache access events
-with the `apache.access` dataset and `http_request` action.
-
-All four rules use the `argus-web` ruleset and the MITRE ATT&CK
-Reconnaissance tactic (TA0043).
-
-| Rule ID | Detection condition | Score | Severity | MITRE technique |
-|---|---|---:|---|---|
-| SL-WEB-001 | At least 20 distinct URLs requested by one IP within 60 seconds | 65 | Medium | T1595.003 |
-| SL-WEB-002 | A request containing a known scanner user agent or suspicious injection pattern | 75 | High | T1595.002 |
-| SL-WEB-003 | At least 10 HTTP 404 responses associated with one IP within 60 seconds | 55 | Medium | T1595.003 |
-| SL-WEB-004 | A request targeting a potentially sensitive web resource | 70 | High | T1595.003 |
-
-### Web rule files
-
-| File | Rule |
+| Area | Capability |
 |---|---|
-| `rules/web/dir_scanning.yml` | Directory scanning |
-| `rules/web/suspicious_requests.yml` | Suspicious HTTP requests |
-| `rules/web/repeated_404.yml` | Repeated HTTP 404 responses |
-| `rules/web/sensitive_paths.yml` | Sensitive web path access |
+| **Ingestion** | SSH authentication, Apache access (combined format) and syslog parsers; timestamps normalized to UTC; malformed records journalled without stopping the run |
+| **Normalization** | Centralized ECS-based Event and Alert schema shared by every stage |
+| **Rule detection** | YAML rule engine with sliding windows, thresholds, distinct counting, sequences and substring indicators; 8 rules covering credential access and reconnaissance |
+| **Anomaly detection** | Per-IP 5-minute feature windows; Z-score, Isolation Forest and Random Forest models |
+| **Enrichment** | Alert deduplication with preserved evidence; GeoIP country and ASN |
+| **Reporting** | Single-file HTML incident report: summary by severity and detection type, alert table, per-alert evidence with raw log lines; no scripts, no external resources |
+| **Engineering** | File-based contracts between commands, deterministic outputs, standardized exit codes, 1,385 automated tests, ~99% line coverage, CI on every pull request |
 
-Directory scanning counts distinct `url_original` values rather than
-the total number of requests.
-
-Suspicious request detection uses case-insensitive substring matching
-against scanner user agents or URL injection indicators.
-
-Repeated HTTP 404 detection groups matching responses by source IP.
-
-Sensitive-path detection uses indicators aligned with the sensitive-path
-feature in the analytics module:
-
-- `/.env`
-- `/.git`
-- `/admin`
-- `/wp-login`
-- `/wp-admin`
-- `/phpmyadmin`
-- `/xmlrpc`
-- `/config`
-- `/backup`
-- `/server-status`
-- `/cgi-bin`
-- `/etc/passwd`
-- `/.htaccess`
-
-Suspicious-request and sensitive-path rules evaluate individual events
-using their event IDs. Repeated alerts can subsequently be consolidated
-by the analytics deduplication pipeline.
-
-Sensitive-path detection is independent of the HTTP response status.
-An unsuccessful request can still indicate reconnaissance.
-
-## Rule operators
-
-The YAML rule schema supports:
-
-- Exact matching against normalized Event fields.
-- `contains`: case-sensitive substring matching on string fields.
-- `contains_any`: case-insensitive matching against a nonempty list
-  of substring indicators.
-- `match_any`: alternative match conditions, where at least one
-  alternative must match in addition to the mandatory `match` conditions.
-- `followed_by`: sequential detection requiring a secondary matching
-  event after the primary threshold is reached within the same window.
-- `threshold.distinct_by`: counting distinct nonempty scalar field
-  values instead of the total number of matching events.
-
-Conditions within an individual match block use AND semantics.
-The `match_any` operator provides OR semantics between alternative
-match blocks.
-
-The `contains` and `contains_any` operators are mutually exclusive
-within a single string condition.
-
-The `followed_by` and `distinct_by` operators cannot be combined in
-the same rule.
-
-Time windows include their configured boundary. Sequential rules consume
-the matched sequence after generating an alert.
-
-Rules produce Alert objects using the existing centralized ECS schema.
-No changes to the shared Event and Alert interfaces are required.
-
-## Detection validation
-
-Run the detection unit and integration tests:
-
-```bash
-uv run pytest tests/unit/detection tests/integration/test_rule_pipeline.py --no-cov
-```
-
-All four authentication rules have positive and negative synthetic tests.
-Integration tests validate raw SSH log ingestion, YAML loading, detection,
-alert evidence and ECS serialization.
-
-### Web rule fixtures
-
-Synthetic Apache fixtures are available in `tests/fixtures/web/`.
-
-| Fixture | Events | Expected rule alerts |
-|---|---:|---:|
-| `dir_scanning.log` | 20 | 1 |
-| `suspicious_requests.log` | 4 | 4 |
-| `repeated_404.log` | 10 | 1 |
-| `sensitive_paths.log` | 5 | 5 |
-| `normal.log` | 10 | 0 |
-| Total | 49 | 11 |
-
-Each scenario is evaluated independently because the fixtures share
-a source IP and overlapping timestamps.
-
-Run the dedicated web rule tests:
-
-```bash
-uv run pytest tests/unit/detection/test_web_rules.py --no-cov
-```
-
-The web tests cover positive and negative detection, threshold boundaries,
-source isolation, distinct URL counting, case-insensitive matching,
-alternative conditions, missing fields and alert metadata.
-
-### CLI and analytics integration
-
-All five synthetic web scenarios were processed through `argus detect`
-with the complete eight-rule ruleset.
-
-The CLI exported 49 normalized events and 11 rule alerts.
-The normal traffic fixture generated no alerts.
-
-The exported events and alerts were then processed independently through
-`argus analyze`.
-
-| Scenario | Rule alerts | Duplicates merged | Final alerts |
-|---|---:|---:|---:|
-| Directory scanning | 1 | 0 | 1 |
-| Suspicious requests | 4 | 3 | 1 |
-| Repeated 404 | 1 | 0 | 1 |
-| Sensitive paths | 5 | 4 | 1 |
-| Normal traffic | 0 | 0 | 0 |
-| Total | 11 | 7 | 4 |
-
-The analytics pipeline preserved the contributing event references
-when consolidating duplicate alerts.
-
-These tests validate rule-to-analytics compatibility and deduplication.
-They do not evaluate anomaly model accuracy or GeoIP enrichment:
-the synthetic baseline was too small for anomaly model training,
-and trained Random Forest models and GeoIP databases were unavailable.
-
-The complete web detection and analytics pipeline is also covered by
-automated regression tests in `tests/integration/test_web_pipeline.py`.
-
-Run these tests with:
-
-    uv run pytest tests/integration/test_web_pipeline.py --no-cov
-
-The tests exercise the actual YAML rules through the detect and analyze
-commands, validate exported ECS records and contributing event references,
-verify deduplication, and confirm that malformed Apache records do not
-prevent valid detections.
-
-### Real Ubuntu lab validation
-
-Existing Ubuntu lab captures were processed using the complete
-authentication and web rulesets.
-
-The validation used an isolated configuration with the
-`Africa/Tunis` source timezone.
-
-| Dataset | Normalized events |
-|---|---:|
-| `system.auth` | 3 |
-| `apache.access` | 28 |
-| `syslog` | 206 |
-| Total | 237 |
-
-Two SL-WEB-004 alerts were generated for requests targeting `/admin`
-and `/backup`. Both requests returned HTTP 404.
-
-Inspection of the contributing events confirmed that the requests
-matched the intended sensitive-path indicators.
-
-These results validate sensitive-path detection against existing real
-Apache logs. They do not establish that a malicious attack occurred.
-
-The real lab events and rule alerts were also processed through
-`argus analyze`. Both SL-WEB-004 alerts were consolidated into one
-final alert with a risk score of 70, two contributing event references
-and a duplicate count of one.
-
-This validates real-log compatibility between rule-based detection
-and the analytics deduplication pipeline.
-
-Real lab captures and generated validation outputs are not committed
-to the repository.
-
-## Detection limitations
-
-- Invalid-user detection requires an explicit failed authentication
-  message containing the invalid-user marker. Standalone invalid-user
-  messages are not currently normalized by the SSH parser.
-- Password spraying is inferred from distinct usernames because SSH
-  authentication logs do not expose attempted passwords.
-- Multiple rules may generate alerts for the same activity.
-- Directory scanning counts distinct original URLs, including query
-  variations, which can also occur during legitimate activity.
-- Scanner user agents can be modified or omitted.
-- URL indicators use substring matching rather than full URL
-  normalization, decoding or path-boundary matching.
-- Sensitive-path requests can represent legitimate administrative
-  activity or authorized security testing.
-- Detection alerts indicate suspicious behavior, not proof of a
-  successful attack.
-- Risk scores and thresholds are initial engineering defaults.
-- Full positive detection and evaluation against real Hydra and Nikto
-  attack captures remain to be completed.
-
-### MITRE ATT&CK references
-
-- [T1110 - Brute Force](https://attack.mitre.org/techniques/T1110/)
-- [T1110.003 - Password Spraying](https://attack.mitre.org/techniques/T1110/003/)
-- [T1595.002 - Vulnerability Scanning](https://attack.mitre.org/techniques/T1595/002/)
-- [T1595.003 - Wordlist Scanning](https://attack.mitre.org/techniques/T1595/003/)
-
-## Pipeline
+## Architecture
 
 ```mermaid
 flowchart LR
-    A[Raw logs] --> B[argus detect]
-    B --> C[events.jsonl]
-    B --> D[alerts.jsonl]
-    C --> E[argus analyze]
-    D --> E
-    E --> F[alerts.enriched.jsonl]
-    F --> G[argus report]
-    C --> G
-    G --> H[report.html]
+    subgraph Ingestion
+        A[Raw logs<br/>auth · apache · syslog] --> B[Parsers<br/>ECS normalization]
+    end
+    subgraph Detection
+        B --> C[YAML rule engine<br/>MITRE ATT&CK]
+    end
+    B --> D[(events.jsonl)]
+    C --> E[(alerts.jsonl)]
+    subgraph Analytics
+        D --> F[Feature windows]
+        F --> G[Z-score · Isolation Forest · Random Forest]
+        E --> H[Deduplication · GeoIP]
+        G --> H
+    end
+    H --> I[(alerts.enriched.jsonl)]
+    subgraph Reporting
+        I --> J[HTML report]
+        D --> J
+    end
+    J --> K[report.html]
 ```
 
-The three commands run as separate processes and exchange data only
-through the files named in their options. The complete chain is
-demonstrated end to end in [Quick demo](#quick-demo).
+**Design principles**
 
-## Quick start
+- **Explicit file contracts.** Commands run as independent processes and exchange data
+  only through the JSONL files named in their options. Any stage can be re-run later from
+  saved files and produces byte-identical output.
+- **One schema.** Every stage reads and writes the same ECS-based Event and Alert models,
+  so evidence references survive the whole pipeline.
+- **Fail soft on data, fail loud on configuration.** Malformed log lines are rejected and
+  journalled; invalid arguments or configuration stop the command with a clear error and a
+  documented exit code.
+- **Reproducibility.** Seeded sample data, deterministic models and LF-normalized outputs
+  give the same results on Windows and Linux.
 
-Install the project:
+## Getting started
+
+### Requirements
+
+- Python 3.11
+- [uv](https://docs.astral.sh/uv/) for environment and dependency management
+- Windows (Git Bash or PowerShell) or Linux
+
+### Installation
 
 ```bash
 git clone https://github.com/Rami-Boubakri/Argus.git
 cd Argus
-uv sync
+uv sync --locked
 ```
 
-Display the available commands:
+Verify the installation:
 
 ```bash
 uv run argus --help
-uv run argus detect --help
-uv run argus train --help
-uv run argus analyze --help
-uv run argus report --help
 ```
 
 ## Quick demo
 
-Run the whole pipeline (detect, analyze, report) on synthetic sample logs,
-from the repository root:
+Run the complete pipeline on seeded, synthetic sample logs with one command:
 
 ```bash
-uv sync --locked
-uv run python scripts/demo_pipeline.py
+uv run python scripts/demo_pipeline.py --open
 ```
 
-The script writes seeded sample logs (an SSH brute force, a Nikto-like
-web scan, normal traffic and a few malformed lines), runs `argus detect`,
-`argus analyze` and `argus report` in separate processes, prints each step
-and its run time, and then runs `argus analyze` again from the saved files
-to confirm the result is identical.
+The script generates sample logs (an SSH brute force, a Nikto-like web scan, normal
+traffic and deliberately malformed lines), runs `argus detect`, `argus analyze` and
+`argus report` as separate processes, records the run time of each step, and re-runs the
+analysis from the saved files to confirm the output is identical.
 
-Everything is written to `scratch/demo-e2e/`, which git ignores. Open
-`scratch/demo-e2e/report.html` in a browser, or add `--open` to the command.
-The run times are saved in `scratch/demo-e2e/run-times.json`.
+Reference run (Windows laptop, Python 3.11):
 
-On Windows, prefix the command with `PYTHONIOENCODING=utf-8` in Git Bash
-if the console cannot display the output characters.
+| Stage | Result |
+|---|---|
+| Input | 2,200 valid log lines, 4 malformed lines (rejected and journalled) |
+| `detect` | 8 rules loaded, 2,200 events, 671 rule alerts |
+| `analyze` | 8 anomaly alerts, 661 duplicates merged, 18 final alerts |
+| `report` | 18 alerts, 679 occurrences, critical 3 · high 5 · medium 10 |
+| Re-run from files | Identical output |
+| Total pipeline time | ~9 s |
 
-Steps, expected output and what to look for: [docs/demo.md](docs/demo.md).
+All output is written to `scratch/demo-e2e/`, which is git-ignored. On Windows, if the
+console cannot display the output characters, prefix the command with
+`PYTHONIOENCODING=utf-8`.
 
-### Detect command
+Full walkthrough, expected output and what to look for: [docs/demo.md](docs/demo.md).
 
-The detect command runs the complete rule-based detection pipeline:
+## CLI reference
 
-1. Load the centralized configuration from `argus.toml`.
-2. Load and validate YAML detection rules.
-3. Parse raw logs into normalized ECS events.
-4. Evaluate events against the loaded rules.
-5. Export events and rule alerts as JSONL files.
+```text
+argus detect   <log_directory>   Parse raw logs, apply detection rules
+argus train                      Train the supervised Random Forest model
+argus analyze                    Run anomaly detection, deduplication and enrichment
+argus report                     Generate the HTML incident report
+```
 
-### Authentication detection example
+Run `uv run argus <command> --help` for the complete list of options.
 
-Run detection against the included synthetic authentication fixture:
+### `argus detect`
+
+Loads the configuration and rules, parses every supported file in the input directory,
+evaluates the events against the rules, and exports events and rule alerts.
 
 ```bash
-uv run argus detect tests/fixtures/logs --rules rules/auth --events-output data/events.jsonl --alerts-output data/alerts.jsonl
+uv run argus detect logs/ --rules rules --events-output data/events.jsonl --alerts-output data/alerts.jsonl
 ```
-
-Expected results:
-
-- 4 authentication rules loaded.
-- 6 normalized events exported.
-- 2 rule alerts generated: SL-AUTH-001 and SL-AUTH-003.
-
-The fixture contains synthetic logs and documentation-range IP addresses.
-An unsupported filename warning for `.gitkeep` may appear; this placeholder
-is skipped by the ingestion router.
-
-### Web detection example
-
-The ingestion router recognizes Apache filenames beginning with
-`access`, `apache` or `web`.
-
-Copy the directory scanning fixture into an isolated input directory
-using a supported filename:
-
-```bash
-mkdir -p data/web-demo/input
-cp tests/fixtures/web/dir_scanning.log data/web-demo/input/apache_access.log
-```
-
-Run detection using all eight rules:
-
-```bash
-uv run argus detect data/web-demo/input \
-    --rules rules \
-    --events-output data/web-demo/events.jsonl \
-    --alerts-output data/web-demo/alerts.jsonl
-```
-
-Expected results:
-
-- 8 detection rules loaded.
-- 20 normalized events exported.
-- 1 SL-WEB-001 rule alert generated.
-- Risk score: 65.
-- Severity: medium.
-- Contributing events: 20.
-
-Inspect the exported alert:
-
-```bash
-head -n 1 data/web-demo/alerts.jsonl | uv run python -m json.tool
-```
-
-The commands above use Bash or Git Bash.
-
-### Detect arguments and options
 
 | Argument or option | Description | Default |
 |---|---|---|
-| `log_directory` | Directory containing raw log files | Required |
+| `log_directory` | Directory containing raw log files | required |
 | `--rules` | Directory containing YAML detection rules | `rules/` |
-| `--events-output` | Normalized events JSONL file | `data/events.jsonl` |
-| `--alerts-output` | Rule alerts JSONL file | `data/alerts.jsonl` |
+| `--events-output` | Normalized events (JSONL) | `data/events.jsonl` |
+| `--alerts-output` | Rule alerts (JSONL) | `data/alerts.jsonl` |
 
-Input directories must exist. Output paths must be distinct and must not
-overwrite the configuration file or be located inside the input directories.
+The ingestion router selects a parser by filename: Apache files must begin with
+`access`, `apache` or `web`. Unsupported files are skipped with a warning. Output paths
+must be distinct and may not overwrite the configuration file or sit inside the input
+directory.
 
-### Configuration and output
+### `argus train`
 
-The command uses the centralized `argus.toml` configuration, including:
+Trains the supervised Random Forest on labelled events and saves the model used by
+`argus analyze`. Without a trained model, `analyze` skips the Random Forest and reports it.
 
-- `ingestion.source_timezone`: timezone for log timestamps without an
-  explicit timezone.
-- `ingestion.rejected_path`: destination for rejected log records.
+### `argus analyze`
 
-Set the source timezone to match the environment that generated the logs.
-Normalized event timestamps are represented in UTC.
+Builds per-IP feature windows from the events, runs the anomaly models, merges the
+anomaly alerts with the rule alerts, deduplicates them and adds GeoIP context.
 
-Both output files use the existing centralized ECS schema and JSONL exporter.
-Alerts reference their contributing events through event IDs, allowing the
-existing JSONL loader to reconstruct alerts for downstream analytics.
+```bash
+uv run argus analyze --events data/events.jsonl --alerts data/alerts.jsonl -o data/alerts.enriched.jsonl
+```
 
-Malformed log records are rejected without stopping the processing of
-valid records. Empty input directories produce empty JSONL output files.
+| Option | Description |
+|---|---|
+| `--events` | Normalized events from `argus detect` |
+| `--alerts` | Rule alerts from `argus detect` |
+| `-o`, `--output` | Enriched alerts (JSONL) |
+| `--baseline` | Optional events file of normal activity used to fit the unsupervised models |
 
-Existing output files are replaced on successful individual writes.
-The two output files are not written as a single atomic transaction.
+### `argus report`
 
-### Report command
-
-The report command turns the events and the enriched alerts into a
-standalone HTML incident report:
+Generates the standalone HTML incident report.
 
 ```bash
 uv run argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.html
@@ -451,119 +228,287 @@ uv run argus report --events data/events.jsonl --alerts data/alerts.enriched.jso
 
 | Option | Description | Default |
 |---|---|---|
-| `--events` | Normalized events JSONL file | `data/events.jsonl` |
-| `--alerts` | Enriched alerts JSONL file from `argus analyze` | `data/alerts.enriched.jsonl` |
-| `-o`, `--output` | HTML report file | `reports/report.html` |
+| `--events` | Normalized events (JSONL) | `data/events.jsonl` |
+| `--alerts` | Enriched alerts from `argus analyze` | `data/alerts.enriched.jsonl` |
+| `-o`, `--output` | HTML report | `reports/report.html` |
 
-The report contains a summary by severity and by detection type, an alert
-table, and one card per alert with its contributing raw log lines. It is a
-single file with no scripts or external resources and works offline.
+### Exit codes
 
-A missing input file is a runtime error (exit code 1). An output path that
-is a directory, one of the inputs or the configuration file is rejected as
-an invalid argument (exit code 2).
+All commands follow the same convention:
 
-### CLI implementation status
-
-| Command | Status |
+| Code | Meaning |
 |---|---|
-| `detect` | Implemented |
-| `train` | Implemented |
-| `analyze` | Implemented |
-| `report` | Implemented |
+| `0` | Success |
+| `1` | Runtime or configuration error (missing input, unreadable configuration, processing failure) |
+| `2` | Invalid or missing command-line arguments |
 
-### CLI validation
+## Detection content
 
-Run the CLI unit and integration tests:
+Detection rules live in `rules/` as YAML files, grouped by ruleset.
+
+### MITRE ATT&CK coverage
+
+| Tactic | Technique | Rules |
+|---|---|---|
+| Credential Access (TA0006) | [T1110 Brute Force](https://attack.mitre.org/techniques/T1110/) | SL-AUTH-001, SL-AUTH-002, SL-AUTH-003 |
+| Credential Access (TA0006) | [T1110.003 Password Spraying](https://attack.mitre.org/techniques/T1110/003/) | SL-AUTH-004 |
+| Reconnaissance (TA0043) | [T1595.002 Vulnerability Scanning](https://attack.mitre.org/techniques/T1595/002/) | SL-WEB-002 |
+| Reconnaissance (TA0043) | [T1595.003 Wordlist Scanning](https://attack.mitre.org/techniques/T1595/003/) | SL-WEB-001, SL-WEB-003, SL-WEB-004 |
+
+### Authentication rules (`rules/auth/`, ruleset `argus-auth`)
+
+| Rule ID | Detection logic | Score | Severity | Technique |
+|---|---|---:|---|---|
+| SL-AUTH-001 | 5 failed SSH logins from one IP within 60 s | 73 | High | T1110 |
+| SL-AUTH-002 | Failed SSH login for an invalid username | 45 | Medium | T1110 |
+| SL-AUTH-003 | 5 failed SSH logins followed by a success from one IP within 60 s | 85 | High | T1110 |
+| SL-AUTH-004 | Failed SSH logins across 5 distinct usernames from one IP within 60 s | 75 | High | T1110.003 |
+
+### Web rules (`rules/web/`, ruleset `argus-web`)
+
+| Rule ID | File | Detection logic | Score | Severity | Technique |
+|---|---|---|---:|---|---|
+| SL-WEB-001 | `dir_scanning.yml` | ≥ 20 distinct URLs from one IP within 60 s | 65 | Medium | T1595.003 |
+| SL-WEB-002 | `suspicious_requests.yml` | Known scanner user agent or injection pattern | 75 | High | T1595.002 |
+| SL-WEB-003 | `repeated_404.yml` | ≥ 10 HTTP 404 responses for one IP within 60 s | 55 | Medium | T1595.003 |
+| SL-WEB-004 | `sensitive_paths.yml` | Request for a sensitive resource, regardless of status | 70 | High | T1595.003 |
+
+Web rules apply to events with dataset `apache.access` and action `http_request`.
+Sensitive-path indicators are aligned with the sensitive-path feature of the analytics
+module: `/.env`, `/.git`, `/admin`, `/wp-login`, `/wp-admin`, `/phpmyadmin`, `/xmlrpc`,
+`/config`, `/backup`, `/server-status`, `/cgi-bin`, `/etc/passwd`, `/.htaccess`.
+
+### Rule language
+
+| Operator | Behaviour |
+|---|---|
+| exact match | Equality on normalized Event fields |
+| `contains` | Case-sensitive substring match on a string field |
+| `contains_any` | Case-insensitive match against a non-empty list of indicators |
+| `match_any` | OR between alternative match blocks, in addition to the mandatory `match` block |
+| `followed_by` | Sequence: a secondary event after the primary threshold, within the same window |
+| `threshold.distinct_by` | Count distinct non-empty values of a field instead of events |
+
+Semantics:
+
+- Conditions inside one match block are combined with AND.
+- `contains` and `contains_any` are mutually exclusive within a condition.
+- `followed_by` and `distinct_by` cannot be combined in one rule.
+- Time windows include their boundary; a sequence is consumed once it raises an alert.
+- Rules produce standard Alert objects; no rule requires a schema change.
+
+## Anomaly detection
+
+Events are aggregated into per-source-IP feature windows of 5 minutes. Three models score
+the windows; each produces alerts with its own identifier:
+
+| Model | Alert ID | Type | Purpose |
+|---|---|---|---|
+| Z-score | `AN-ZSCORE` | Statistical | Flags windows that deviate strongly from the baseline mean |
+| Isolation Forest | `AN-IFOREST` | Unsupervised ML | Flags windows that are easy to isolate from normal behaviour |
+| Random Forest | `AN-RF` | Supervised ML | Classifies windows using a model trained on labelled captures (`argus train`) |
+
+The unsupervised models need a minimum number of windows
+(`min_baseline_windows`, `min_train_windows` in `argus.toml`). When no separate baseline
+is supplied, they are fitted on the analysed events themselves.
+
+## Enrichment and deduplication
+
+- **Deduplication** merges alerts for the same rule and source into one alert, keeps every
+  contributing event reference and records the number of merged duplicates.
+- **GeoIP** adds country and ASN information when local GeoIP databases are available;
+  without them, analysis continues and reports that enrichment was skipped.
+
+## Incident reporting
+
+`argus report` produces a single HTML file intended for analysts and reviewers:
+
+- overview of analysed events and reported alerts;
+- summary by severity and by detection type (rule or anomaly);
+- alert table with rule, source, score, severity and occurrence count;
+- one evidence card per alert with the contributing raw log lines, shown as escaped text.
+
+The report contains no JavaScript and loads no external resources, so it can be archived,
+attached to a ticket or opened on an offline workstation.
+
+## Configuration
+
+Global settings are centralized in `argus.toml`, read from the working directory.
+Detection thresholds stay in the YAML rules.
+
+| Key | Purpose |
+|---|---|
+| `ingestion.source_timezone` | Timezone for log timestamps that carry none (e.g. `UTC`, `Africa/Tunis`) |
+| `ingestion.rejected_path` | Journal of rejected log records (JSONL) |
+| `min_baseline_windows`, `min_train_windows` | Minimum feature windows required by the anomaly models |
+
+A missing configuration file falls back to the defaults; an invalid or unreadable file is
+reported as a configuration error (exit code 1).
+
+## Data contracts
+
+| File | Producer | Consumers | Content |
+|---|---|---|---|
+| `events.jsonl` | `detect` | `analyze`, `report` | One ECS-normalized event per line |
+| `alerts.jsonl` | `detect` | `analyze` | Rule alerts with contributing event IDs |
+| `rejected.jsonl` | `detect` | analyst | Rejected lines with file, line number and reason |
+| `alerts.enriched.jsonl` | `analyze` | `report` | Rule and anomaly alerts, deduplicated and enriched |
+| `report.html` | `report` | analyst | Standalone incident report |
+
+Output files are replaced on success. The two outputs of `detect` are written separately,
+not as one atomic transaction.
+
+## Validation
+
+Argus is validated at four levels.
+
+| Level | Scope | Location |
+|---|---|---|
+| Unit tests | Parsers, schema, rule engine and loader, models, deduplication, GeoIP, report rendering, CLI | `tests/unit/` |
+| Integration tests | Rule pipeline, web pipeline, mixed inputs, each CLI command as a real process | `tests/integration/` |
+| End-to-end test | Full `detect` → `analyze` → `report` chain on seeded sample logs, replay from files | `tests/integration/test_end_to_end_demo.py` |
+| Lab captures | Existing Ubuntu lab logs (SSH, Apache, syslog) | not committed |
+
+Current suite: **1,385 tests**, **98.76% coverage** (CI gate: 70%).
+
+### Synthetic web scenarios
+
+Processed through `argus detect` and `argus analyze` with the full eight-rule ruleset
+(fixtures in `tests/fixtures/web/`):
+
+| Scenario | Events | Rule alerts | Duplicates merged | Final alerts |
+|---|---:|---:|---:|---:|
+| Directory scanning | 20 | 1 | 0 | 1 |
+| Suspicious requests | 4 | 4 | 3 | 1 |
+| Repeated 404 | 10 | 1 | 0 | 1 |
+| Sensitive paths | 5 | 5 | 4 | 1 |
+| Normal traffic | 10 | 0 | 0 | 0 |
+| **Total** | **49** | **11** | **7** | **4** |
+
+Normal traffic raised no alert, and every merged alert kept its contributing event
+references.
+
+### Ubuntu lab captures
+
+Existing lab captures (timezone `Africa/Tunis`) produced 237 normalized events
+(3 `system.auth`, 28 `apache.access`, 206 `syslog`). Two SL-WEB-004 alerts were raised
+for requests to `/admin` and `/backup` (both HTTP 404) and were merged by `analyze` into
+one alert (score 70, two evidence events). This confirms real-log compatibility; it does
+not establish that an attack took place.
+
+### Running the tests
 
 ```bash
-uv run pytest tests/unit/cli tests/integration/test_detect_cli.py tests/integration/test_report_cli.py --no-cov
+uv run pytest                                   # full suite with coverage
+uv run pytest tests/unit/detection --no-cov     # detection rules and engine
+uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 ```
 
-The tests cover command registration, arguments, path validation,
-pipeline orchestration, malformed records, empty inputs, default options,
-JSONL serialization and alert event references.
+## Limitations
 
-The end-to-end demonstration is covered by its own integration test:
+- Invalid-user detection requires a failed-authentication message carrying the
+  invalid-user marker; standalone invalid-user messages are not yet normalized.
+- Password spraying is inferred from distinct usernames, as SSH logs do not expose
+  attempted passwords.
+- Several rules may alert on the same activity; deduplication merges per rule and source,
+  not across rules.
+- Directory scanning counts distinct original URLs, including query variations.
+- Scanner user agents can be changed or omitted by an attacker.
+- URL indicators use substring matching, without URL decoding or path-boundary matching.
+- Sensitive-path requests may be legitimate administration or authorized testing.
+- Without a separate baseline, the unsupervised models may flag a few normal windows.
+- Risk scores and thresholds are initial engineering defaults, not tuned values.
+- Alerts indicate suspicious behaviour, not proof of a successful compromise.
 
-```bash
-uv run pytest tests/integration/test_end_to_end_demo.py --no-cov
-```
+## Security and responsible use
 
-The detect command has also been validated against existing Ubuntu lab
-captures containing SSH authentication, Apache access and syslog records.
+- Argus is a defensive tool. Generate attack traffic only against systems you own or are
+  explicitly authorized to test.
+- All committed fixtures and sample logs are synthetic and use IP ranges reserved for
+  documentation (RFC 5737) or private lab networks. Real captures and generated outputs
+  are never committed.
+- Report rendering escapes all log content, so hostile input in log lines is displayed as
+  text and never executed.
+- To report a vulnerability in Argus, contact the maintainers privately through GitHub
+  rather than opening a public issue.
 
-Runtime error handling and exit codes are described in
-[CLI conventions](#cli-conventions-arg-35).
+## Roadmap
+
+- [x] ECS normalization for SSH, Apache and syslog
+- [x] YAML rule engine and authentication and web rulesets
+- [x] Z-score, Isolation Forest and Random Forest models
+- [x] Deduplication and GeoIP enrichment
+- [x] HTML incident report and `argus report`
+- [x] End-to-end demonstration and replay from files
+- [ ] Controlled Hydra and Nikto lab captures with ground truth
+- [ ] Random Forest training and evaluation on labelled captures
+- [ ] Detection quality metrics (precision, recall, false-positive rate)
+- [ ] Agreed performance target on the full lab dataset
 
 ## Development
 
 ```bash
 uv sync --all-groups
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
 uv run pytest
 ```
 
-Workflow: GitHub Flow. Branch from `main` (`feat/`, `fix/`, `rule/`, `docs/`),
-use [Conventional Commits](https://www.conventionalcommits.org/), and open a PR that
-passes CI and has one review.
+**Workflow:** GitHub Flow. Branch from `main` with a typed prefix (`feat/`, `fix/`,
+`rule/`, `docs/`), write [Conventional Commits](https://www.conventionalcommits.org/), and
+open a pull request that passes CI and has one approving review. Pull requests are
+merged with a merge commit and the branch is deleted afterwards.
+
+**Adding a detection rule:** create the YAML file in the matching `rules/` folder, map it
+to a MITRE ATT&CK technique, add positive and negative tests and a synthetic fixture, and
+document it in the rule tables above.
+
+**CLI conventions:** commands reuse the shared helpers in `argus.cli.common`
+(`load_cli_config()`, `runtime_error()`, `require_directory()`) instead of duplicating
+configuration loading and error handling.
 
 ## Project structure
 
-```
+```text
 src/argus/
-  models/      ECS Event and Alert schema
-  ingestion/   log parsers
-  detection/   YAML rule engine
-  analytics/   Z-score, Isolation Forest, Random Forest, dedup, GeoIP
-  reporting/   HTML report
-  cli/         argus command line
+  models/        ECS Event and Alert schema
+  ingestion/     log parsers and router
+  detection/     YAML rule loader and engine
+  analytics/     features, Z-score, Isolation Forest, Random Forest, dedup, GeoIP
+  export/        JSONL exporters and loaders
+  reporting/     HTML incident report
+  cli/           argus command line
 rules/
-  auth/        authentication detection rules
-  web/         web detection rules
-lab/           attack lab scripts and ground truth
-  sample/      seeded sample log generator for the demo
-scripts/       end-to-end demo script
-docs/          project documentation
+  auth/          authentication rules
+  web/           web rules
+lab/             attack lab scripts and ground truth
+  sample/        seeded sample log generator
+scripts/         end-to-end demonstration
+docs/            project documentation
 tests/
-  fixtures/    synthetic log fixtures
-  unit/        unit tests
-  integration/ integration tests
+  fixtures/      synthetic log fixtures
+  unit/          unit tests
+  integration/   integration and end-to-end tests
 ```
 
 ## Authors
 
-- **Rami Boubakri** ([@Rami-Boubakri](https://github.com/Rami-Boubakri)): analytics, anomaly detection, reporting
-- **Rayen Haouas** ([@RayenHaouas](https://github.com/RayenHaouas)): ingestion, detection rules
-
-## CLI conventions (ARG-35)
-
-All ARGUS commands follow these exit-code conventions:
-
-| Exit code | Meaning |
+| | Responsibilities |
 |---|---|
-| 0 | Successful execution |
-| 1 | Runtime or configuration error |
-| 2 | Invalid or missing CLI arguments |
+| **Rami Boubakri** ([@Rami-Boubakri](https://github.com/Rami-Boubakri)) | Analytics, anomaly detection, enrichment, reporting |
+| **Rayen Haouas** ([@RayenHaouas](https://github.com/RayenHaouas)) | Ingestion, detection rules |
 
-Shared CLI helpers are provided in `argus.cli.common`:
+Developed as an engineering project in Security of Computer Systems and Networks at
+TEK-UP University of Digital Sciences, Tunisia.
 
-- `load_cli_config()`: loads the centralized configuration and
-  reports configuration errors with exit code 1.
-- `runtime_error(message)`: writes an error to stderr and exits
-  with code 1.
-- `require_directory(path, label)`: validates required directories.
+## License
 
-Commands should reuse these helpers rather than duplicate
-configuration loading and runtime error handling.
+No license has been granted yet. All rights reserved by the authors until a license file
+is added to the repository.
 
-Missing configuration files retain the existing default behavior.
-Invalid or unreadable configuration files produce a clear error.
+## References
 
-Detection rules retain their YAML-defined thresholds. Global
-configuration parameters remain centralized in argus.toml.
-
-Commands exchange data through explicitly named files using the
-centralized ECS schema and JSONL exporters/loaders.
-
-Independent-process tests verify that detection outputs can be
-consumed without sharing in-memory Python objects.
+- [Elastic Common Schema](https://www.elastic.co/guide/en/ecs/current/index.html)
+- [MITRE ATT&CK](https://attack.mitre.org/)
+- [RFC 5737: IPv4 Address Blocks Reserved for Documentation](https://www.rfc-editor.org/rfc/rfc5737)
