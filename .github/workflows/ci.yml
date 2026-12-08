@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -33,5 +34,23 @@ jobs:
       - name: Install dependencies (locked)
         run: uv sync --locked --all-groups
 
+      - name: Check dependency lock
+        run: uv lock --check
+
+      - name: Run Ruff linting
+        run: uv run --locked ruff check .
+
+      - name: Check Ruff formatting
+        run: uv run --locked ruff format --check .
+
+      - name: Run strict type checking
+        run: uv run --locked mypy --strict
+
+      - name: Run Bandit security analysis
+        run: uv run --locked bandit -r src/
+
+      - name: Audit dependency vulnerabilities
+        run: uv run --locked pip-audit
+
       - name: Run tests
-        run: uv run pytest
+        run: uv run --locked pytest

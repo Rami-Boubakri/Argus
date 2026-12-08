@@ -11,6 +11,7 @@ Rule-based detection mapped to MITRE ATT&CK · Statistical and machine-learning 
 ![Schema](https://img.shields.io/badge/schema-ECS-005571)
 ![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK-red)
 ![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen)
+![Security: Bandit](https://img.shields.io/badge/security-bandit-yellow.svg)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -73,7 +74,7 @@ replayed and tested in isolation.
 | **Anomaly detection** | Per-IP 5-minute feature windows; Z-score, Isolation Forest and Random Forest models |
 | **Enrichment** | Alert deduplication with preserved evidence; GeoIP country and ASN |
 | **Reporting** | Single-file HTML incident report: summary by severity and detection type, alert table, per-alert evidence with raw log lines; no scripts, no external resources |
-| **Engineering** | File-based contracts between commands, deterministic outputs, standardized exit codes, 1,385 automated tests, ~99% line coverage, CI on every pull request |
+| **Engineering** | File-based contracts between commands, deterministic outputs, standardized exit codes, 1,385 automated tests, ~99% line coverage; CI gates for linting, strict typing, Bandit and pip-audit on every pull request |
 
 ## Architecture
 
@@ -428,6 +429,7 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 - All committed fixtures and sample logs are synthetic and use IP ranges reserved for
   documentation (RFC 5737) or private lab networks. Real captures and generated outputs
   are never committed.
+- Every pull request is scanned with Bandit and pip-audit before it can be merged.
 - Report rendering escapes all log content, so hostile input in log lines is displayed as
   text and never executed.
 - To report a vulnerability in Argus, contact the maintainers privately through GitHub
@@ -441,6 +443,7 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 - [x] Deduplication and GeoIP enrichment
 - [x] HTML incident report and `argus report`
 - [x] End-to-end demonstration and replay from files
+- [x] CI static analysis, security scanning and dependency advisory gates
 - [ ] Controlled Hydra and Nikto lab captures with ground truth
 - [ ] Random Forest training and evaluation on labelled captures
 - [ ] Detection quality metrics (precision, recall, false-positive rate)
@@ -448,18 +451,66 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 
 ## Development
 
+Install the locked project and development dependencies:
+
 ```bash
-uv sync --all-groups
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
-uv run pytest
+uv sync --locked --all-groups
 ```
 
-**Workflow:** GitHub Flow. Branch from `main` with a typed prefix (`feat/`, `fix/`,
-`rule/`, `docs/`), write [Conventional Commits](https://www.conventionalcommits.org/), and
-open a pull request that passes CI and has one approving review. Pull requests are
-merged with a merge commit and the branch is deleted afterwards.
+### Quality gates
+
+The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull
+request targeting `main`, on Ubuntu with Python 3.11, locked dependencies and a 10-minute
+timeout. Every gate is blocking: a single failure fails the CI job.
+
+| Gate | Command | Purpose |
+|---|---|---|
+| Dependency lock | `uv lock --check` | Lock file is consistent with `pyproject.toml` |
+| Linting | `uv run --locked ruff check .` | Code quality rules, 100-character line length |
+| Formatting | `uv run --locked ruff format --check .` | Consistent Python formatting |
+| Type checking | `uv run --locked mypy --strict` | Strict static typing of the application source |
+| Static security analysis | `uv run --locked bandit -r src/` | Common Python security weaknesses in `src/` |
+| Dependency advisories | `uv run --locked pip-audit` | Known vulnerabilities in runtime and development dependencies |
+| Tests and coverage | `uv run --locked pytest` | Unit and integration tests, minimum 70% global coverage |
+
+Run the same gates locally before opening a pull request:
+
+```bash
+uv lock --check
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy --strict
+uv run --locked bandit -r src/
+uv run --locked pip-audit
+uv run --locked pytest
+```
+
+Scope and limits: Bandit scans application code only; pip-audit needs network access and
+skips the private Argus package, which is not published on PyPI. A clean scan reduces
+risk but does not prove the absence of vulnerabilities.
+
+### Security review baseline (ARG-51)
+
+The first run of the security gates reported one Bandit finding and 30 dependency
+advisories. Both were remediated, with no suppressions or advisory exclusions:
+
+| Finding | Remediation |
+|---|---|
+| Bandit B101 (`assert_used`) in `parse_auth_line()` | Assertion replaced with explicit `None` validation; parsing behaviour and interfaces unchanged |
+| 30 advisories in the transitive dependency `filelock` 4.2.10 | Upgraded to 4.3.3 |
+
+After remediation: Bandit scanned 4,930 lines with zero findings, pip-audit reported no
+known vulnerabilities, and strict Mypy passed on 31 source files.
+
+Specification references: NFR-MNT-01, NFR-MNT-02, NFR-SEC-08, NFR-SEC-09, AT-16.
+
+### Contribution workflow
+
+**Branching:** GitHub Flow. Branch from `main` with a typed prefix (`feat/`, `fix/`,
+`rule/`, `docs/`, `ci/`, `chore/`), write
+[Conventional Commits](https://www.conventionalcommits.org/), and open a pull request that
+passes every quality gate and has one approving review. Pull requests are merged with a
+merge commit and the branch is deleted afterwards.
 
 **Adding a detection rule:** create the YAML file in the matching `rules/` folder, map it
 to a MITRE ATT&CK technique, add positive and negative tests and a synthetic fixture, and
