@@ -309,7 +309,7 @@ the windows; each produces alerts with its own identifier:
 | Random Forest | `AN-RF` | Supervised ML | Classifies windows using a model trained on labelled captures (`argus train`) |
 
 The unsupervised models need a minimum number of windows
-(`min_baseline_windows`, `min_train_windows` in `argus.toml`). When no separate baseline
+(`analytics.zscore.min_baseline_windows` and `analytics.iforest.min_train_windows` in `argus.toml`, 30 by default). When no separate baseline
 is supplied, they are fitted on the analysed events themselves.
 
 ## Enrichment and deduplication
@@ -340,7 +340,7 @@ Detection thresholds stay in the YAML rules.
 |---|---|
 | `ingestion.source_timezone` | Timezone for log timestamps that carry none (e.g. `UTC`, `Africa/Tunis`) |
 | `ingestion.rejected_path` | Journal of rejected log records (JSONL) |
-| `min_baseline_windows`, `min_train_windows` | Minimum feature windows required by the anomaly models |
+| `analytics.zscore.min_baseline_windows`, `analytics.iforest.min_train_windows` | Minimum feature windows required by the anomaly models (default 30) |
 
 A missing configuration file falls back to the defaults; an invalid or unreadable file is
 reported as a configuration error (exit code 1).
@@ -504,8 +504,7 @@ TEK-UP University of Digital Sciences, Tunisia.
 
 ## License
 
-No license has been granted yet. All rights reserved by the authors until a license file
-is added to the repository.
+Released under the [MIT License](LICENSE). Copyright (c) 2026 Pl4gueZ.
 
 ## References
 
