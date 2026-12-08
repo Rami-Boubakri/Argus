@@ -80,11 +80,10 @@ def parse_auth_line(
     iso_match = ISO_RE.match(raw)
     syslog_match = SYSLOG_RE.match(raw)
 
-    if iso_match is None and syslog_match is None:
-        return None
-
     match = iso_match or syslog_match
-    assert match is not None
+
+    if match is None:
+        return None
 
     login = SSH_LOGIN_RE.match(match["message"])
 

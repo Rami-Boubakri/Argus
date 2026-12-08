@@ -443,14 +443,84 @@ Standardized runtime error handling and exit codes are tracked in ARG-35.
 
 ## Development
 
+Install the locked project and development dependencies:
+
 ```bash
-uv sync --all-groups
-uv run pytest
+uv sync --locked --all-groups
 ```
 
-Workflow: GitHub Flow. Branch from `main` (`feat/`, `fix/`, `rule/`, `docs/`),
-use [Conventional Commits](https://www.conventionalcommits.org/), and open a PR that
-passes CI and has one review.
+### CI quality gates (ARG-51)
+
+The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on
+pushes and pull requests targeting `main`.
+
+The CI job uses Ubuntu, Python 3.11 and locked dependencies,
+with a 10-minute timeout.
+
+Run the same quality gates locally before opening a pull request:
+
+```bash
+uv lock --check
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy --strict
+uv run --locked bandit -r src/
+uv run --locked pip-audit
+uv run --locked pytest
+```
+
+| Quality gate | Purpose |
+|---|---|
+| Dependency lock | Verify dependency consistency |
+| Ruff linting | Enforce code quality and a 100-character line length |
+| Ruff formatting | Enforce consistent Python formatting |
+| Mypy strict | Validate static types in application source code |
+| Bandit | Detect common Python security weaknesses in `src/` |
+| pip-audit | Check installed dependencies for known vulnerabilities |
+| Pytest | Run unit and integration tests |
+| Coverage | Enforce a minimum global coverage of 70% |
+
+A failed quality gate fails the CI job.
+
+Bandit scans application source code. pip-audit checks installed
+runtime and development dependencies against vulnerability advisories.
+The private Argus package is not published on PyPI and is skipped
+by the dependency advisory check.
+
+Dependency auditing requires network access. A successful security
+scan does not guarantee the absence of all vulnerabilities.
+
+### ARG-51 validation
+
+The initial security review identified one Bandit B101 finding
+in the authentication parser and 30 reported vulnerabilities
+in the transitive development dependency `filelock`.
+
+The assertion was replaced with explicit validation, preserving
+the parser behavior and centralized ECS interfaces.
+The affected dependency was upgraded from 4.2.10 to 4.3.3.
+
+Local validation on Python 3.11.9 (Windows):
+
+- Ruff linting: passed.
+- Ruff formatting: 80 files formatted.
+- Mypy strict: 31 source files checked successfully.
+- Bandit: 4,930 lines scanned, zero findings.
+- pip-audit: no known vulnerabilities reported.
+- Pytest: 1,371 tests passed in 170.97 seconds.
+- Global coverage: 98.76%.
+
+No security check suppressions were introduced by ARG-51.
+
+Specification references: NFR-MNT-01, NFR-MNT-02,
+NFR-SEC-08, NFR-SEC-09 and AT-16.
+
+### Contribution workflow
+
+Workflow: GitHub Flow. Branch from `main`
+(`feat/`, `fix/`, `rule/`, `docs/`, `ci/`, `chore/`),
+use [Conventional Commits](https://www.conventionalcommits.org/),
+and open a PR that passes CI and has one review.
 
 ## Project structure
 
