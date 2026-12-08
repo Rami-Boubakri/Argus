@@ -229,3 +229,6 @@ data/
 reports/
 *.mmdb
 models/
+
+# end-to-end demo output (ARG-55)
+scratch/
