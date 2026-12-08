@@ -17,6 +17,7 @@ from argus.detection.rule_engine import evaluate_rules
 from argus.detection.rule_loader import load_rules
 from argus.export.jsonl import read_events, write_alerts, write_events
 from argus.ingestion.router import parse_directory
+from argus.reporting.html_report import write_report
 
 app = typer.Typer(
     name="argus",
@@ -67,6 +68,26 @@ def validate_analyze_paths(
     inputs = [("Events", events), ("Alerts", alerts)]
     if baseline is not None:
         inputs.append(("Baseline", baseline))
+
+    for label, path in inputs:
+        if not path.is_file():
+            runtime_error(f"{label} file does not exist: {path}")
+
+    target = output.resolve()
+
+    if target.exists() and not target.is_file():
+        raise typer.BadParameter(f"Output path is not a file: {output}")
+
+    if any(target == path.resolve() for _, path in inputs):
+        raise typer.BadParameter(f"Output must not overwrite an input file: {output}")
+
+    if target == Path("argus.toml").resolve():
+        raise typer.BadParameter("Output must not overwrite the configuration file.")
+
+
+def validate_report_paths(events: Path, alerts: Path, output: Path) -> None:
+    """Require existing input files and protect them and the configuration from overwriting."""
+    inputs = [("Events", events), ("Alerts", alerts)]
 
     for label, path in inputs:
         if not path.is_file():
@@ -287,10 +308,51 @@ def analyze(
 
 
 @app.command()
-def report() -> None:
-    """Generate security reports from detection results."""
-    typer.echo("The report command is not implemented yet.", err=True)
-    raise typer.Exit(code=1)
+def report(
+    events: Annotated[
+        Path,
+        typer.Option(
+            "--events",
+            help="Normalized events written by argus detect.",
+        ),
+    ] = Path("data/events.jsonl"),
+    alerts: Annotated[
+        Path,
+        typer.Option(
+            "--alerts",
+            help="Enriched alerts written by argus analyze.",
+        ),
+    ] = Path("data/alerts.enriched.jsonl"),
+    output: Annotated[
+        Path,
+        typer.Option(
+            "-o",
+            "--output",
+            help="Output path for the self-contained HTML report.",
+        ),
+    ] = Path("reports/report.html"),
+) -> None:
+    """Render the events and the enriched alerts into a self-contained HTML report."""
+    load_cli_config()
+
+    try:
+        validate_report_paths(events, alerts, output)
+
+        data = write_report(events, alerts, output)
+
+    except (OSError, ValueError) as exc:
+        runtime_error(f"Report generation failed: {exc}")
+
+    by_severity = ", ".join(f"{item.label}: {item.alerts}" for item in data.by_severity)
+    by_type = ", ".join(f"{item.label}: {item.alerts}" for item in data.by_type)
+
+    typer.echo("Report completed.")
+    typer.echo(f"Events analysed: {data.event_count}")
+    typer.echo(f"Alerts reported: {data.alert_count}")
+    typer.echo(f"Occurrences: {data.occurrence_count}")
+    typer.echo(f"By severity: {by_severity}")
+    typer.echo(f"By detection type: {by_type}")
+    typer.echo(f"Report output: {output}")
 
 
 if __name__ == "__main__":
