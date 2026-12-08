@@ -10,11 +10,14 @@
   body { font-family: system-ui, "Segoe UI", Arial, sans-serif; margin: 2rem; color: #1f2933; }
   h1 { margin-bottom: 0.25rem; }
   h2 { margin-top: 2rem; border-bottom: 2px solid #d9e2ec; padding-bottom: 0.25rem; }
+  h3 { margin: 1.25rem 0 0.5rem 0; font-size: 1rem; }
   .muted { color: #616e7c; }
   table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
   th, td { border: 1px solid #d9e2ec; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
   th { background: #f0f4f8; }
-  table.overview { width: auto; }
+  table.overview, table.summary { width: auto; }
+  .cards { display: flex; flex-wrap: wrap; gap: 0 3rem; }
+  tfoot th, tfoot td { background: #f0f4f8; font-weight: bold; }
   td.num { text-align: right; }
   .sev { font-weight: bold; padding: 0.1rem 0.4rem; border-radius: 0.25rem; }
   .sev-low { background: #e3f8ff; color: #035388; }
@@ -41,6 +44,99 @@
     <tr><th scope="row">Alerts</th><td class="num">{{ report.alert_count }}</td></tr>
     <tr><th scope="row">Occurrences (incl. merged repeats)</th><td class="num">{{ report.occurrence_count }}</td></tr>
   </table>
+</section>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <div class="cards">
+    <div>
+      <h3>By severity</h3>
+      <table class="summary" id="by-severity">
+        <thead>
+          <tr><th scope="col">Severity</th><th scope="col">Alerts</th><th scope="col">Occurrences</th></tr>
+        </thead>
+        <tbody>
+{% for item in report.by_severity %}
+          <tr><td><span class="sev sev-{{ item.label }}">{{ item.label }}</span></td><td class="num">{{ item.alerts }}</td><td class="num">{{ item.occurrences }}</td></tr>
+{% endfor %}
+        </tbody>
+        <tfoot>
+          <tr><th scope="row">Total</th><td class="num">{{ report.alert_count }}</td><td class="num">{{ report.occurrence_count }}</td></tr>
+        </tfoot>
+      </table>
+    </div>
+    <div>
+      <h3>By detection type</h3>
+      <table class="summary" id="by-type">
+        <thead>
+          <tr><th scope="col">Type</th><th scope="col">Alerts</th><th scope="col">Occurrences</th></tr>
+        </thead>
+        <tbody>
+{% for item in report.by_type %}
+          <tr><td>{{ item.label }}</td><td class="num">{{ item.alerts }}</td><td class="num">{{ item.occurrences }}</td></tr>
+{% endfor %}
+        </tbody>
+        <tfoot>
+          <tr><th scope="row">Total</th><td class="num">{{ report.alert_count }}</td><td class="num">{{ report.occurrence_count }}</td></tr>
+        </tfoot>
+      </table>
+    </div>
+    <div>
+      <h3>By rule or model</h3>
+{% if report.by_rule %}
+      <table class="summary" id="by-rule">
+        <thead>
+          <tr><th scope="col">Rule / model</th><th scope="col">Alerts</th><th scope="col">Occurrences</th></tr>
+        </thead>
+        <tbody>
+{% for item in report.by_rule %}
+          <tr><td>{{ item.label }}</td><td class="num">{{ item.alerts }}</td><td class="num">{{ item.occurrences }}</td></tr>
+{% endfor %}
+        </tbody>
+        <tfoot>
+          <tr><th scope="row">Total</th><td class="num">{{ report.alert_count }}</td><td class="num">{{ report.occurrence_count }}</td></tr>
+        </tfoot>
+      </table>
+{% else %}
+      <p class="empty">No alerts to count.</p>
+{% endif %}
+    </div>
+  </div>
+
+  <h3>Top sources</h3>
+{% if report.top_sources %}
+  <p class="muted">
+    {{ report.top_sources | length }} of {{ report.source_count }} source(s), highest score first.
+    The same IP can appear in several alerts: different detectors flag the same attack, and
+    deduplication keys on the rule, so those alerts are kept apart on purpose.
+  </p>
+  <table class="summary" id="top-sources">
+    <thead>
+      <tr>
+        <th scope="col">Source IP</th>
+        <th scope="col">Alerts</th>
+        <th scope="col">Occurrences</th>
+        <th scope="col">Max severity</th>
+        <th scope="col">Max score</th>
+        <th scope="col">Rules / models</th>
+      </tr>
+    </thead>
+    <tbody>
+{% for source in report.top_sources %}
+      <tr>
+        <td>{{ source.source_ip }}</td>
+        <td class="num">{{ source.alerts }}</td>
+        <td class="num">{{ source.occurrences }}</td>
+        <td><span class="sev sev-{{ source.max_severity }}">{{ source.max_severity }}</span></td>
+        <td class="num">{{ source.max_score }}</td>
+        <td>{{ source.rule_ids | join(", ") }}</td>
+      </tr>
+{% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="empty">No source IPs to list.</p>
+{% endif %}
 </section>
 
 <section id="alerts">

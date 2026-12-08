@@ -23,6 +23,8 @@ from argus.reporting.html_report import (
     AlertRow,
     ReportAlert,
     ReportData,
+    SourceSummary,
+    SummaryCount,
     build_report_data,
     create_environment,
     format_timestamp,
@@ -246,6 +248,36 @@ def test_build_with_no_events_and_no_alerts() -> None:
         alert_count=0,
         occurrence_count=0,
         alerts=(),
+        by_severity=(
+            SummaryCount("critical", 0, 0),
+            SummaryCount("high", 0, 0),
+            SummaryCount("medium", 0, 0),
+            SummaryCount("low", 0, 0),
+        ),
+        by_type=(SummaryCount("rule", 0, 0), SummaryCount("anomaly", 0, 0)),
+        by_rule=(),
+        top_sources=(),
+        source_count=0,
+    )
+
+
+def test_build_summary_of_the_fixture_alerts(
+    events: list[Event], alerts: list[ReportAlert]
+) -> None:
+    data = build_report_data(events, alerts, generated_at=GENERATED)
+    assert data.by_severity == (
+        SummaryCount("critical", 1, 1),
+        SummaryCount("high", 1, 3),
+        SummaryCount("medium", 0, 0),
+        SummaryCount("low", 1, 1),
+    )
+    assert data.by_type == (SummaryCount("rule", 2, 4), SummaryCount("anomaly", 1, 1))
+    assert data.by_rule == (SummaryCount("SL-AUTH-001", 2, 4), SummaryCount("AN-ZSCORE", 1, 1))
+    assert data.source_count == 3
+    assert data.top_sources == (
+        SourceSummary(SCANNER, 1, 1, "critical", 95, ("AN-ZSCORE",)),
+        SourceSummary(ATTACKER, 1, 3, "high", 73, ("SL-AUTH-001",)),
+        SourceSummary("-", 1, 1, "low", 20, ("SL-AUTH-001",)),
     )
 
 

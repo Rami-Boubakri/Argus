@@ -6,9 +6,17 @@ reads files and only writes one file:
     events.jsonl            (written by argus detect)
     alerts.enriched.jsonl   (written by argus analyze)
         -> alerts re-attached to their evidence events
-        -> one ReportData snapshot (counts, time span, alert rows)
+        -> one ReportData snapshot (counts, time span, summary, alert rows)
         -> Jinja2 template reporting/templates/report.html.j2
         -> report.html      (by default reports/report.html, gitignored)
+
+Summary (ARG-54, FR-RPT-04): between the overview and the alert table the report counts
+the alerts by severity and by detection type (every severity and both types always show,
+even with 0), by rule or model id, and lists the busiest source IPs. Each count comes
+twice: alerts (lines of alerts.enriched.jsonl) and occurrences (those alerts plus the
+repeats merged into them). The same IP can appear in several alerts on purpose: different
+detectors flag the same attack, and deduplication keys on the rule, so those alerts are
+kept apart.
 
 Self-contained (FR-RPT-01, IF-UI-03): the template inlines its CSS and has no script,
 no image, no font and no link to any other file or server. A Content-Security-Policy
@@ -32,7 +40,7 @@ import contextlib
 import logging
 import os
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,15 +49,21 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from argus.export.jsonl import alert_from_ecs, iter_jsonl, read_events
-from argus.models.schema import Alert, Event
+from argus.models.schema import Alert, DetectionType, Event, Severity
 
 __all__ = [
     "DEFAULT_REPORT_PATH",
+    "DETECTION_TYPE_ORDER",
     "REPORT_TITLE",
+    "SEVERITY_ORDER",
     "TEMPLATE_NAME",
+    "TOP_SOURCES_LIMIT",
+    "UNKNOWN_SOURCE",
     "AlertRow",
     "ReportAlert",
     "ReportData",
+    "SourceSummary",
+    "SummaryCount",
     "build_report_data",
     "create_environment",
     "format_timestamp",
@@ -66,6 +80,17 @@ DEFAULT_REPORT_PATH = Path("reports") / "report.html"
 TEMPLATE_NAME = "report.html.j2"
 REPORT_TITLE = "Argus security report"
 ENCODING = "utf-8"
+
+# Fixed display order of the summary (most serious first). Every entry always shows.
+SEVERITY_ORDER: tuple[str, ...] = (
+    Severity.CRITICAL.value,
+    Severity.HIGH.value,
+    Severity.MEDIUM.value,
+    Severity.LOW.value,
+)
+DETECTION_TYPE_ORDER: tuple[str, ...] = (DetectionType.RULE.value, DetectionType.ANOMALY.value)
+TOP_SOURCES_LIMIT = 10
+UNKNOWN_SOURCE = "-"  # alerts without a source IP are grouped under this label
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +126,27 @@ class AlertRow:
 
 
 @dataclass(frozen=True, slots=True)
+class SummaryCount:
+    """One line of a summary table: a label with its alert and occurrence counts."""
+
+    label: str
+    alerts: int
+    occurrences: int
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSummary:
+    """One line of the "Top sources" table: everything the alerts of one source IP say."""
+
+    source_ip: str
+    alerts: int
+    occurrences: int
+    max_severity: str
+    max_score: int
+    rule_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ReportData:
     """Everything the template shows. Built once, rendered as many times as needed."""
 
@@ -114,6 +160,11 @@ class ReportData:
     alert_count: int
     occurrence_count: int
     alerts: tuple[AlertRow, ...]
+    by_severity: tuple[SummaryCount, ...]
+    by_type: tuple[SummaryCount, ...]
+    by_rule: tuple[SummaryCount, ...]
+    top_sources: tuple[SourceSummary, ...]
+    source_count: int
 
 
 # ---------------------------------------------------------------------------
@@ -135,7 +186,7 @@ def _row(item: ReportAlert) -> AlertRow:
         detection_type=alert.detection_type.value,
         score=alert.score,
         severity=alert.severity.value,
-        source_ip=alert.source_ip or "-",
+        source_ip=alert.source_ip or UNKNOWN_SOURCE,
         start=format_timestamp(alert.start),
         end=format_timestamp(alert.end),
         event_count=alert.event_count,
@@ -149,6 +200,65 @@ def _sort_key(item: ReportAlert) -> tuple[int, datetime, str, str]:
     return (-alert.score, alert.start, alert.rule_id, alert.id)
 
 
+def _occurrences(item: ReportAlert) -> int:
+    """The alert itself plus the repeats merged into it."""
+    return 1 + item.duplicate_count
+
+
+def _count_by(
+    items: Iterable[ReportAlert], label_of: Callable[[Alert], str]
+) -> dict[str, tuple[int, int]]:
+    """Map a label to (alert count, occurrence count)."""
+    totals: dict[str, tuple[int, int]] = {}
+    for item in items:
+        label = label_of(item.alert)
+        alerts, occurrences = totals.get(label, (0, 0))
+        totals[label] = (alerts + 1, occurrences + _occurrences(item))
+    return totals
+
+
+def _fixed_order(
+    totals: Mapping[str, tuple[int, int]], order: Iterable[str]
+) -> tuple[SummaryCount, ...]:
+    """One line per label of `order`, with 0 for a label that has no alert."""
+    return tuple(SummaryCount(label, *totals.get(label, (0, 0))) for label in order)
+
+
+def _by_rule(items: Iterable[ReportAlert]) -> tuple[SummaryCount, ...]:
+    """Counts per rule or model id: most alerts first, then most occurrences, then id."""
+    totals = _count_by(items, lambda alert: alert.rule_id)
+    lines = (SummaryCount(label, *counts) for label, counts in totals.items())
+    return tuple(sorted(lines, key=lambda line: (-line.alerts, -line.occurrences, line.label)))
+
+
+def _source_summary(source_ip: str, items: list[ReportAlert]) -> SourceSummary:
+    max_score = max(item.alert.score for item in items)
+    return SourceSummary(
+        source_ip=source_ip,
+        alerts=len(items),
+        occurrences=sum(_occurrences(item) for item in items),
+        max_severity=Severity.from_score(max_score).value,
+        max_score=max_score,
+        rule_ids=tuple(sorted({item.alert.rule_id for item in items})),
+    )
+
+
+def _top_sources(items: Iterable[ReportAlert]) -> tuple[tuple[SourceSummary, ...], int]:
+    """The busiest sources and the number of distinct sources.
+
+    Sorted by highest score, then most alerts, then IP text (so the order never
+    depends on the input order). Only ``TOP_SOURCES_LIMIT`` lines are kept.
+    """
+    groups: dict[str, list[ReportAlert]] = {}
+    for item in items:
+        groups.setdefault(item.alert.source_ip or UNKNOWN_SOURCE, []).append(item)
+    lines = sorted(
+        (_source_summary(ip, group) for ip, group in groups.items()),
+        key=lambda line: (-line.max_score, -line.alerts, line.source_ip),
+    )
+    return tuple(lines[:TOP_SOURCES_LIMIT]), len(groups)
+
+
 def build_report_data(
     events: Iterable[Event],
     alerts: Iterable[ReportAlert],
@@ -158,11 +268,13 @@ def build_report_data(
     alerts_file: str = "alerts.enriched.jsonl",
     title: str = REPORT_TITLE,
 ) -> ReportData:
-    """Count the events, find their time span and turn every alert into a table row.
+    """Count the events, find their time span, summarise the alerts and build the table rows.
 
     ``events`` is consumed once, so a generator works. Alerts are sorted by score
     (highest first), then by start time, rule id and alert id, so the same input
-    always gives the same report.
+    always gives the same report. The summary (ARG-54) counts alerts and occurrences
+    by severity, by detection type and by rule or model id, and keeps the
+    ``TOP_SOURCES_LIMIT`` busiest source IPs.
     """
     event_count = 0
     first: datetime | None = None
@@ -175,6 +287,7 @@ def build_report_data(
             last = event.timestamp
 
     ordered = sorted(alerts, key=_sort_key)
+    top_sources, source_count = _top_sources(ordered)
     return ReportData(
         title=title,
         generated_at=format_timestamp(generated_at),
@@ -184,8 +297,17 @@ def build_report_data(
         first_event=None if first is None else format_timestamp(first),
         last_event=None if last is None else format_timestamp(last),
         alert_count=len(ordered),
-        occurrence_count=sum(1 + item.duplicate_count for item in ordered),
+        occurrence_count=sum(_occurrences(item) for item in ordered),
         alerts=tuple(_row(item) for item in ordered),
+        by_severity=_fixed_order(
+            _count_by(ordered, lambda alert: alert.severity.value), SEVERITY_ORDER
+        ),
+        by_type=_fixed_order(
+            _count_by(ordered, lambda alert: alert.detection_type.value), DETECTION_TYPE_ORDER
+        ),
+        by_rule=_by_rule(ordered),
+        top_sources=top_sources,
+        source_count=source_count,
     )
 
 
