@@ -232,3 +232,6 @@ models/
 
 # end-to-end demo output (ARG-55)
 scratch/
+
+# Raw lab captures stay local; the committed manifest.json proves them (ARG-59, FR-LAB-07)
+lab/*/captures/
