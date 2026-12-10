@@ -1,6 +1,6 @@
 # Argus diagrams: target design (plan v4, revised after the supervisor review), with build status on main @ 9b22c88
 
-> **Architecture publication — ARG-56 (Sprint 5)**
+> **Architecture publication — ARG-56**
 >
 > This document preserves the issued architecture diagrams revised following the supervisor review. Implementation status markers refer to the historical baseline `9b22c88`, not the current state of the repository.
 >
