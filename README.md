@@ -78,6 +78,24 @@ replayed and tested in isolation.
 
 ## Architecture
 
+The detailed architecture documentation is available in the following resources:
+
+- [Architecture design and diagram explanations](docs/architecture.md)
+- [C4 Level 1 - System Context](docs/diagrams/01_architecture_c4_level1_system_context.png)
+- [C4 Level 2 - Containers](docs/diagrams/02_architecture_c4_level2_containers.png)
+- [C4 Level 3 - Detection Components](docs/diagrams/03_architecture_c4_level3_detect_components.png)
+- [C4 Level 3 - Analytics Components](docs/diagrams/04_architecture_c4_level3_analyze_components.png)
+- [Sequence - Detect](docs/diagrams/05_sequence_argus_detect.png)
+- [Sequence - Train and Analyze](docs/diagrams/06_sequence_argus_analyze.png)
+- [Sequence - Report and Evaluation](docs/diagrams/07_sequence_argus_report_and_evaluation.png)
+- [UML Use Case Diagram](docs/diagrams/08_use_case_argus.png)
+- [Software Requirements Specification](docs/specifications/Argus_Specifications.pdf)
+
+The issued diagrams describe the complete target architecture, including
+the supervised Random Forest model. Their implementation status markers
+represent the historical baseline `9b22c88`.
+
+
 ```mermaid
 flowchart LR
     subgraph Ingestion
