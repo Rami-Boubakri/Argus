@@ -1,5 +1,6 @@
 """Command-line interface for ARGUS."""
 
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -16,8 +17,14 @@ from argus.cli.common import (
 from argus.detection.rule_engine import evaluate_rules
 from argus.detection.rule_loader import load_rules
 from argus.export.jsonl import read_events, write_alerts, write_events
+from argus.export.ocsf import (
+    OCSF_VERSION,
+    validate_ocsf_file,
+    write_ocsf_alerts,
+    write_ocsf_events,
+)
 from argus.ingestion.router import parse_directory
-from argus.reporting.html_report import write_report
+from argus.reporting.html_report import read_report_alerts, write_report
 
 app = typer.Typer(
     name="argus",
@@ -103,6 +110,38 @@ def validate_report_paths(events: Path, alerts: Path, output: Path) -> None:
 
     if target == Path("argus.toml").resolve():
         raise typer.BadParameter("Output must not overwrite the configuration file.")
+
+
+class ExportFormat(StrEnum):
+    """Export formats of ``argus export``."""
+
+    OCSF = "ocsf"
+
+
+def export_outputs(output: Path) -> tuple[Path, Path]:
+    """The two files ``argus export`` writes into the output directory: alerts, then events."""
+    return output / "alerts.ocsf.jsonl", output / "events.ocsf.jsonl"
+
+
+def validate_export_paths(events: Path, alerts: Path, output: Path) -> None:
+    """Require existing input files and an output directory that cannot overwrite them."""
+    inputs = [("Events", events), ("Alerts", alerts)]
+
+    for label, path in inputs:
+        if not path.is_file():
+            runtime_error(f"{label} file does not exist: {path}")
+
+    if output.exists() and not output.is_dir():
+        raise typer.BadParameter(f"Output path is not a directory: {output}")
+
+    targets = [target.resolve() for target in export_outputs(output)]
+
+    for target in targets:
+        if target.exists() and not target.is_file():
+            raise typer.BadParameter(f"Output path is not a file: {target}")
+
+    if any(path.resolve() in targets for _, path in inputs):
+        raise typer.BadParameter(f"Output must not overwrite an input file: {output}")
 
 
 def validate_train_paths(events: Path, labels: Path, model_dir: Path) -> None:
@@ -353,6 +392,70 @@ def report(
     typer.echo(f"By severity: {by_severity}")
     typer.echo(f"By detection type: {by_type}")
     typer.echo(f"Report output: {output}")
+
+
+@app.command()
+def export(
+    export_format: Annotated[
+        ExportFormat,
+        typer.Option(
+            "--format",
+            help="Export format. Only ocsf is available (OCSF 1.10.0).",
+        ),
+    ] = ExportFormat.OCSF,
+    events: Annotated[
+        Path,
+        typer.Option(
+            "--events",
+            help="Normalized events written by argus detect.",
+        ),
+    ] = Path("data/events.jsonl"),
+    alerts: Annotated[
+        Path,
+        typer.Option(
+            "--alerts",
+            help="Enriched alerts written by argus analyze.",
+        ),
+    ] = Path("data/alerts.enriched.jsonl"),
+    output: Annotated[
+        Path,
+        typer.Option(
+            "-o",
+            "--output",
+            help="Output directory for alerts.ocsf.jsonl and events.ocsf.jsonl.",
+        ),
+    ] = Path("exports/ocsf"),
+) -> None:
+    """Export the events and the enriched alerts as OCSF records (JSON Lines)."""
+    alerts_output, events_output = export_outputs(output)
+
+    try:
+        validate_export_paths(events, alerts, output)
+
+        loaded_events = read_events(events, strict=False)
+        loaded_alerts = read_report_alerts(alerts, {event.id: event for event in loaded_events})
+        alert_count = write_ocsf_alerts(
+            alerts_output,
+            (item.alert for item in loaded_alerts),
+            duplicate_counts={item.alert.id: item.duplicate_count for item in loaded_alerts},
+        )
+        event_count = write_ocsf_events(events_output, loaded_events)
+        problems = validate_ocsf_file(alerts_output) + validate_ocsf_file(events_output)
+
+    except (OSError, ValueError) as exc:
+        runtime_error(f"Export failed: {exc}")
+
+    if problems:
+        runtime_error(
+            f"Export wrote invalid OCSF records ({len(problems)} problems): {problems[0]}"
+        )
+
+    typer.echo("Export completed.")
+    typer.echo(f"Format: {export_format.value} (OCSF {OCSF_VERSION})")
+    typer.echo(f"Events exported: {event_count}")
+    typer.echo(f"Alerts exported: {alert_count}")
+    typer.echo(f"Events output: {events_output}")
+    typer.echo(f"Alerts output: {alerts_output}")
 
 
 if __name__ == "__main__":
