@@ -790,16 +790,114 @@ Random Forest must not be evaluated on its own training windows.
 Per-rule evaluation must use the agreed matching logic and
 held-out test period.
 
-### 12.5. Evaluation command status
+### 12.5. Running the evaluation
 
-The dedicated evaluation script and its invocation are pending
-the integration of ARG-62.
+The evaluation entry point is `lab/eval.py`.
+The implementation is in `src/argus/lab/evaluation.py`.
 
-This section must be completed with the verified evaluation
-command, input options and output interpretation before
-the user manual is finalized.
+Run `argus detect` and `argus train` on the same labelled
+dataset before evaluation. Use the original rule alerts
+from detect, not the enriched alerts from analyze.
 
-No real laboratory performance metrics are claimed here.
+The input events, labels and trained models must exist.
+
+Example:
+
+```bash
+uv run --locked python lab/eval.py --events data/events.jsonl --alerts data/alerts.jsonl --labels lab/ground_truth/labels.csv --model-dir models --config argus.toml --output reports/evaluation.json
+```
+
+| Option | Purpose | Default |
+|---|---|---|
+| `--events` | Normalized ECS events | `data/events.jsonl` |
+| `--alerts` | Original rule alerts | `data/alerts.jsonl` |
+| `--labels` | Ground-truth labels | `lab/ground_truth/labels.csv` |
+| `--baseline` | Normal-only events | Optional |
+| `--model-dir` | Random Forest model directory | From configuration |
+| `--config` | Configuration file | `argus.toml` |
+| `--output`, `-o` | Save JSON or CSV results | Terminal only |
+| `--help`, `-h` | Display help | Not applicable |
+
+### 12.6. Evaluation unit and matching
+
+Each window represents one source IP, one log source
+(auth or web), and one configured time slot (default 5 minutes).
+
+The held-out period comes from `split.test_period` in
+`rf_auth.json` and `rf_web.json`.
+
+Only windows starting inside that period are scored.
+The start is inclusive and the end exclusive.
+
+Matching requires the same source IP and overlapping
+timestamps. Feature-window ends are exclusive.
+
+Without `--baseline`, Z-score and Isolation Forest learn
+from normal-labelled windows before the test period.
+
+With `--baseline`, baseline windows starting inside
+the test period are excluded from training.
+
+Keep the window configuration consistent with training.
+
+### 12.7. Understanding evaluation results
+
+The terminal displays the held-out periods, training
+baseline, detector metrics and labelled attack hits.
+
+Each detector row includes precision, recall, F1,
+TP, FP, FN, TN, attack support and scored windows.
+
+Attack is the positive class. Undefined metric
+denominators are handled using `zero_division=0`.
+
+Unavailable detectors display `n/a` for their metrics.
+
+If a detector runs on only one evaluated source,
+windows of the other source count as not flagged.
+
+Sources without recorded test periods are excluded
+with an explanatory note.
+
+The false-positive rate can be derived from FP and TN.
+It is not a separate field in the detector table.
+
+### 12.8. Exporting evaluation results
+
+Use `--output reports/evaluation.json` to save the full
+evaluation report, including detector metrics, test periods,
+training information, labelled attack hits and notes.
+
+Use `--output reports/evaluation.csv` to save only the
+detector comparison table.
+
+The terminal summary is printed in both cases.
+
+To use a separate normal-only baseline, add
+`--baseline data/baseline/events.jsonl` to the command,
+provided that the baseline file exists.
+
+### 12.9. Evaluation troubleshooting
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Evaluation completed |
+| 1 | No usable test period or test windows |
+| 2 | Usage, input file or data error |
+
+If no test period is recorded, train Random Forest
+on the labelled dataset first.
+
+If no attack windows exist in the test period,
+recall cannot meaningfully assess attack detection.
+
+Use trusted locally generated models and retain
+their associated metadata files.
+
+Per-rule metrics are handled separately by ARG-63.
+
+Synthetic evaluation validates functionality but does
+not establish real laboratory detection performance.
 
 ## 13. Troubleshooting
 
