@@ -135,6 +135,8 @@ flowchart LR
 
 ## Getting started
 
+For installation, configuration, CLI usage and alert interpretation, see the [ARGUS User Manual](docs/user-manual.md).
+
 ### Requirements
 
 - Python 3.11
