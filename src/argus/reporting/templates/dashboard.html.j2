@@ -1,0 +1,403 @@
+{% extends "dashboard_base.html.j2" %}
+{% block title %}Alerts - Argus console{% endblock %}
+{% block styles %}
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s4); margin-bottom: var(--s3); }
+  .head h1 { font-size: var(--fs-lg); }
+  .result { margin: 2px 0 0; color: var(--soft); font-size: var(--fs-md); }
+  .result strong { color: var(--text); }
+  .src { font-size: var(--fs-sm); color: var(--muted); text-align: right; }
+  .src .mono { color: var(--soft); }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s4); font-size: var(--fs-sm); }
+  .chips > span:first-child { color: var(--soft); margin-right: var(--s1); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 12px; border-radius: 999px; background: rgba(76, 198, 251, 0.16); border: 1px solid var(--accent); color: var(--text); }
+  .chip b { color: var(--soft); font-weight: 500; }
+  .chip a { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #03111b; background: var(--accent); font-size: 0.8rem; font-weight: 700; line-height: 1; }
+  .chip a:hover { background: var(--sev-critical); text-decoration: none; }
+  .clear { font-weight: 600; text-decoration: underline; }
+
+  /* KPI strip: one headline number, then critical and high, then quieter secondary stats */
+  .kpis { display: grid; grid-template-columns: 1fr 1fr 1fr 1.7fr; gap: var(--s3); margin-bottom: var(--s4); }
+  .kpi { display: block; padding: var(--s3) var(--s4); border-radius: var(--r2); background: var(--panel); color: var(--text); border-top: 3px solid var(--k, var(--accent)); }
+  a.kpi { cursor: pointer; position: relative; transition: transform 0.1s; }
+  a.kpi:hover, a.kpi:focus-visible { text-decoration: none; background: var(--panel-2); transform: translateY(-2px); box-shadow: 0 0 0 1px var(--k, var(--accent)); }
+  a.kpi.crit:hover, a.kpi.crit:focus-visible { background: rgba(255, 107, 133, 0.18); }
+  a.kpi.high:hover, a.kpi.high:focus-visible { background: rgba(255, 157, 92, 0.16); }
+  .kpi .k-cue { display: inline-block; margin-top: 2px; font-size: var(--fs-sm); font-weight: 700; color: var(--k, var(--accent)); }
+  a.kpi:hover .k-cue { text-decoration: underline; }
+  .kpi .k-label { font-size: var(--fs-sm); color: var(--soft); font-weight: 600; }
+  .kpi .k-value { font: 700 var(--fs-xl)/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  .kpi .k-note { font-size: var(--fs-xs); color: var(--muted); }
+  .kpi.crit { --k: var(--sev-critical); background: rgba(255, 107, 133, 0.10); } .kpi.crit .k-value { color: var(--sev-critical); }
+  .kpi.high { --k: var(--sev-high); background: rgba(255, 157, 92, 0.09); } .kpi.high .k-value { color: var(--sev-high); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s3); align-content: center; padding: var(--s3) var(--s4); }
+  .stats div { font-size: var(--fs-xs); color: var(--muted); }
+  .stats b { display: block; font: 600 var(--fs-lg)/1.3 var(--mono); color: var(--soft); }
+  .split { display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--line); margin-top: 4px; width: 90%; }
+  .split i { display: block; height: 100%; }
+
+  /* filter bar: the four main filters together, Apply right beside them */
+  form.filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1.2fr auto; gap: var(--s3); align-items: end; padding: var(--s3) var(--s4); background: var(--panel); border-radius: var(--r2); }
+  form.filters label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); color: var(--soft); font-weight: 600; min-width: 0; }
+  form.filters input, form.filters select { height: 36px; width: 100%; padding: 0 var(--s3); border-radius: var(--r1); border: 1px solid var(--line-2); background: var(--bg-2);
+    color: var(--text); font: inherit; font-size: var(--fs-sm); }
+  form.filters input::placeholder { color: var(--muted); }
+  form.filters .actions { display: flex; align-items: center; gap: var(--s3); }
+  .reset { color: var(--soft); font-size: var(--fs-sm); text-decoration: underline; }
+  details.more { grid-column: 1 / -1; font-size: var(--fs-sm); }
+  details.more summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: var(--s2); height: 32px; padding: 0 var(--s3); border: 1px solid var(--line-2); border-radius: 999px; background: var(--raise); color: var(--text); font-weight: 600; }
+  details.more summary::-webkit-details-marker { display: none; }
+  details.more summary::before { content: "\25B8"; color: var(--accent); }
+  details.more[open] summary::before { content: "\25BE"; }
+  details.more summary:hover { border-color: var(--accent); }
+  details.more .count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--accent); color: #03111b; font-size: var(--fs-xs); font-weight: 700; }
+  details.more .row { display: grid; grid-template-columns: 2fr 1fr 1fr 1.2fr auto; gap: var(--s3); margin-top: var(--s2); }
+
+  .overview { margin: var(--s5) 0 var(--s6); padding: var(--s3) var(--s4) var(--s4); border-radius: var(--r2); background: var(--bg-2); border: 1px solid var(--line); }
+  .ov-head { display: flex; align-items: baseline; gap: var(--s4); margin-bottom: var(--s3); }
+  .ov-head h2 { font-size: var(--fs-lg); }
+  .charts { display: grid; grid-template-columns: 300px minmax(0, 1fr) 320px; gap: var(--s3); }
+  .donut-wrap { display: flex; align-items: center; gap: var(--s4); }
+  .donut { width: 96px; height: 96px; border-radius: 50%; flex: none; display: grid; place-items: center; }
+  .donut > div { width: 68px; height: 68px; border-radius: 50%; background: var(--panel); display: grid; place-items: center; text-align: center; }
+  .donut strong { font: 700 1.3rem/1 var(--mono); }
+  .legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; flex: 1; }
+  .legend li a { display: grid; grid-template-columns: auto 1fr 12px; justify-items: start; align-items: center; gap: var(--s2); color: var(--text); padding: 2px 6px; margin: 0 -6px; border-radius: var(--r1); }
+  .legend li a:hover, .legend li a:focus-visible { text-decoration: none; background: var(--raise); }
+  .legend li a::after, .bars li a::after { content: "\203A"; color: var(--muted); font-weight: 700; }
+  .legend li a:hover::after, .bars li a:hover::after, .legend li a:focus-visible::after, .bars li a:focus-visible::after { color: var(--accent); }
+  .legend .n { justify-self: end; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-sm); color: var(--soft); }
+  .histo { display: grid; grid-template-columns: auto 1fr; gap: var(--s2); }
+  .yaxis { display: flex; flex-direction: column; justify-content: space-between; height: 72px; font: var(--fs-xs) var(--mono); color: var(--muted); text-align: right; }
+  .hist { display: flex; align-items: flex-end; gap: 3px; height: 72px; border-bottom: 1px solid var(--line-2); border-top: 1px dashed var(--line); background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat; }
+  .hist div { flex: 1; min-width: 3px; border-radius: 2px 2px 0 0; background: var(--accent); }
+  .hist div.zero { background: var(--line-2); height: 2px; }
+  .axis { display: flex; justify-content: space-between; font: var(--fs-xs) var(--mono); color: var(--muted); margin: 4px 0 0 28px; }
+  .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .bars li a { display: grid; grid-template-columns: 118px 1fr 24px 10px; gap: var(--s3); align-items: center; color: var(--text); font-size: var(--fs-sm); padding: 3px 6px; margin: 0 -6px; border-radius: var(--r1); }
+  .bars li a .mono { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(76, 198, 251, 0.45); }
+  .bars li a:hover, .bars li a:focus-visible { text-decoration: none; background: var(--raise); }
+  .track { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .track i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+  .track i.critical { background: var(--sev-critical); } .track i.high { background: var(--sev-high); }
+  .track i.medium { background: var(--sev-medium); } .track i.low { background: var(--sev-low); }
+  .bars .n { font-family: var(--mono); text-align: right; color: var(--soft); }
+
+  /* the queue */
+  .queue-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s4) var(--s4) var(--s3); }
+  .queue-head h2 { font-size: var(--fs-lg); }
+  .ro { margin: 0; font-size: var(--fs-sm); color: var(--soft); padding-left: var(--s3); border-left: 3px solid var(--ok); }
+  table.alerts { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+  table.alerts th { text-align: left; font-size: var(--fs-sm); font-weight: 700; color: var(--text); padding: 10px var(--s3); border-bottom: 2px solid var(--line-2); white-space: nowrap; background: var(--panel-2); }
+  table.alerts th a { color: var(--text); }
+  table.alerts th a::after { content: "\2195"; margin-left: 4px; color: var(--muted); }
+  table.alerts th[aria-sort] a { color: var(--accent); }
+  table.alerts th[aria-sort="ascending"] a::after { content: "\25B2"; color: var(--accent); font-size: 0.75em; }
+  table.alerts th[aria-sort="descending"] a::after { content: "\25BC"; color: var(--accent); font-size: 0.75em; }
+  table.alerts td { padding: 10px var(--s3); border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.alerts tbody tr:hover td { background: rgba(76, 198, 251, 0.07); }
+  table.alerts td:first-child { box-shadow: inset 4px 0 0 var(--row, var(--line-2)); }
+  tr.s-critical { --row: var(--sev-critical); } tr.s-high { --row: var(--sev-high); } tr.s-medium { --row: var(--sev-medium); } tr.s-low { --row: var(--sev-low); }
+  td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .score { display: inline-grid; grid-template-columns: 30px 44px; gap: 8px; align-items: center; font: 700 var(--fs-md) var(--mono); }
+  .meter { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--row, var(--accent)); }
+  .rule a { font-family: var(--mono); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(76, 198, 251, 0.5); }
+  .rule span { display: block; color: var(--soft); font-size: var(--fs-sm); }
+  .type { font-size: var(--fs-xs); padding: 1px 7px; border-radius: 4px; color: var(--soft); background: var(--raise); text-transform: uppercase; letter-spacing: 0.05em; }
+  .type.anomaly { color: var(--anomaly); }
+  .when { font-family: var(--mono); white-space: nowrap; line-height: 1.35; }
+  .when b { display: block; font-size: var(--fs-md); color: var(--text); }
+  .when span { display: block; font-size: var(--fs-xs); color: var(--soft); }
+  .open { white-space: nowrap; font-weight: 700; }
+  nav.pages { display: flex; justify-content: space-between; align-items: center; padding: var(--s3) var(--s4); font-size: var(--fs-sm); color: var(--soft); }
+  nav.pages .pg { display: inline-flex; gap: var(--s2); }
+  nav.pages a { padding: 5px 12px; border-radius: var(--r1); background: var(--raise); color: var(--text); }
+  nav.pages a.prev::before { content: "\2039  "; white-space: pre; }
+  nav.pages a.next::after { content: "  \203A"; white-space: pre; }
+  .empty-state { text-align: center; padding: 48px var(--s4); color: var(--soft); }
+  p.empty { font-size: var(--fs-lg); color: var(--text); margin: var(--s2) 0; }
+
+  /* secondary analytics, below the queue */
+  .analytics-title { font-size: var(--fs-md); color: var(--soft); margin: var(--s6) 0 var(--s3); }
+  .attack { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .tac { padding: 8px 10px; border-radius: var(--r1); background: var(--bg-2); font-size: var(--fs-xs); color: var(--muted); display: flex; justify-content: space-between; gap: var(--s2); align-items: baseline; }
+  .tac b { font: 700 var(--fs-md) var(--mono); }
+  .tac.hit { color: var(--text); background: rgba(255, 157, 92, calc(0.10 + var(--h) * 0.003)); box-shadow: inset 0 0 0 1px var(--sev-high); }
+  .tac.hit b { color: var(--text); }
+  .lower { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); margin-top: var(--s3); }
+  table.mini { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  table.mini th, table.mini td { padding: 6px 0; border-bottom: 1px solid var(--line); text-align: left; }
+  table.mini th { font-size: var(--fs-xs); color: var(--soft); font-weight: 600; }
+  table.mini td.num, table.mini th.num { text-align: right; font-family: var(--mono); }
+  table.facts th { font-size: var(--fs-sm); font-weight: 400; }
+  .state { max-width: 640px; margin: 64px auto; padding: var(--s6); text-align: center; }
+  .state h2 { font-size: var(--fs-lg); margin: var(--s3) 0 var(--s4); }
+  .state .notice { text-align: left; }
+  @media (max-width: 1300px) {
+    main { padding: var(--s4); }
+    .kpis { grid-template-columns: 1fr 1fr 1fr 1.5fr; }
+    .stats { padding: var(--s3); gap: var(--s2); }
+    .stats b { font-size: var(--fs-md); }
+    .charts { grid-template-columns: 236px minmax(0, 1fr) 262px; }
+    .donut { width: 76px; height: 76px; } .donut > div { width: 54px; height: 54px; }
+    .bars li a { grid-template-columns: 104px 1fr 18px 10px; gap: var(--s2); font-size: var(--fs-xs); }
+    .lower { grid-template-columns: 1fr 1fr; }
+    form.filters, details.more .row { grid-template-columns: 1.4fr 1fr 1fr 1fr auto; }
+    table.alerts th, table.alerts td { padding-left: 8px; padding-right: 8px; }
+    table.alerts { font-size: var(--fs-sm); }
+    .score { grid-template-columns: 28px 28px; gap: 6px; }
+  }
+{% endblock %}
+{% block content %}
+{% if snapshot.status != "ok" %}
+<section id="notice" class="panel state" aria-label="No alerts to show">
+  <svg width="44" height="44" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 20 5.5v6c0 5-3.4 8.6-8 10.5-4.6-1.9-8-5.5-8-10.5v-6z" fill="none" stroke="#4cc6fb" stroke-width="1.4"/><path d="M8.5 12h7" stroke="#9eacc1" stroke-width="1.6" stroke-linecap="round"/></svg>
+  <h2>No alerts to show</h2>
+  <p class="notice" data-status="{{ snapshot.status }}">{{ snapshot.message }}</p>
+  <p class="muted">The page reads the files again on every click: reload it after the next run.</p>
+  <p><a class="btn primary" href="{{ reset_url }}">Reload</a></p>
+</section>
+{% else %}
+{% set filtered = query.severity or query.detection_type or query.rule or query.source or query.text %}
+<div class="head">
+  <div>
+    <h1>Alert queue</h1>
+    <p class="result">Showing <strong>{{ total }}</strong> of {{ all_count }} alerts</p>
+  </div>
+  <div class="src" aria-label="Data source">
+    <span class="mono">{{ snapshot.alerts_file }}</span> + <span class="mono">{{ snapshot.events_file }}</span>
+    &middot; {{ all_count }} loaded, {{ snapshot.skipped }} skipped<br>read at <span class="mono">{{ loaded_at }}</span>
+  </div>
+</div>
+{% if filtered %}
+<div class="chips" aria-label="Active filters">
+  <span>Filtered by</span>
+  {% for label, name, value in [("Severity", "severity", query.severity), ("Type", "type", query.detection_type), ("Rule", "rule", query.rule), ("Source", "source", query.source), ("Search", "q", query.text)] if value %}
+  <span class="chip"><b>{{ label }}</b> <span class="mono">{{ value }}</span> <a href="{{ link(**{name: None, 'page': None}) }}" aria-label="Remove the {{ label | lower }} filter" title="Remove">&#x2715;</a></span>
+  {% endfor %}
+  <a class="clear" href="{{ reset_url }}">Clear all</a>
+</div>
+{% endif %}
+{% if snapshot.skipped %}
+<p class="notice" style="margin-bottom: 16px">{{ snapshot.skipped }} line(s) of {{ snapshot.alerts_file }} could not be loaded (invalid record or evidence missing from {{ snapshot.events_file }}).</p>
+{% endif %}
+
+<section id="kpis" class="kpis" aria-label="Headline numbers for the matching alerts">
+  <a class="kpi" href="{{ reset_url }}"><div class="k-label">Matching alerts</div><div class="k-value">{{ view.total }}</div><div class="k-note">of {{ all_count }} in the file</div><span class="k-cue">View all &rarr;</span></a>
+  <a class="kpi crit" href="{{ link(severity='critical', page=None) }}" aria-label="{{ view.critical }} critical alerts, show them"><div class="k-label">&#x25C6; Critical</div><div class="k-value">{{ view.critical }}</div><span class="k-cue">View critical &rarr;</span></a>
+  <a class="kpi high" href="{{ link(severity='high', page=None) }}" aria-label="{{ view.high }} high alerts, show them"><div class="k-label">&#x25B2; High</div><div class="k-value">{{ view.high }}</div><span class="k-cue">View high &rarr;</span></a>
+  <div class="panel stats">
+    <div>Unique sources<b>{{ view.sources }}</b></div>
+    <div>Rule / anomaly<b>{{ view.rule_alerts }} / {{ view.anomaly_alerts }}</b>
+      <span class="split" role="img" aria-label="{{ view.rule_alerts }} rule alerts and {{ view.anomaly_alerts }} anomaly alerts">{% if view.total %}<i style="width: {{ (view.rule_alerts * 100 / view.total) | round(1) }}%; background: var(--accent)"></i><i style="width: {{ (view.anomaly_alerts * 100 / view.total) | round(1) }}%; background: var(--anomaly)"></i>{% endif %}</span></div>
+    <div>Highest score<b>{{ view.max_score }}</b></div>
+  </div>
+</section>
+
+<section id="filters" aria-label="Filters">
+  <form class="filters" method="get" action="{{ reset_url }}" role="search">
+    <label>Search
+      <input type="search" name="q" value="{{ query.text or '' }}" maxlength="200" placeholder="Rule, IP, user, raw log text">
+    </label>
+    <label>Severity
+      <select name="severity">
+        <option value="">All</option>
+        {% for name in severities %}
+        <option value="{{ name }}"{% if query.severity == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="type">
+        <option value="">All</option>
+        {% for name in types %}
+        <option value="{{ name }}"{% if query.detection_type == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Rule
+      <select name="rule">
+        <option value="">All</option>
+        {% for name in rule_ids %}
+        <option value="{{ name }}"{% if query.rule == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="actions">
+      <button class="btn primary" type="submit">Apply filters</button>
+      <a class="reset" href="{{ reset_url }}">Reset</a>
+    </div>
+    {% set more_count = (1 if query.source else 0) + (1 if query.sort != 'score' else 0) + (1 if query.order != 'desc' else 0) %}
+    <details class="more"{% if more_count %} open{% endif %}>
+      <summary>More filters: source IP and sort order{% if more_count %} <span class="count" aria-label="{{ more_count }} set">{{ more_count }}</span>{% endif %}</summary>
+      <div class="row">
+        <label>Source IP
+          <input type="text" name="source" value="{{ query.source or '' }}" maxlength="200" placeholder="e.g. 203.0.113.66" class="mono">
+        </label>
+        <label>Sort by
+          <select name="sort">
+            {% for name in sorts %}
+            <option value="{{ name }}"{% if query.sort == name %} selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Order
+          <select name="order">
+            {% for name in orders %}
+            <option value="{{ name }}"{% if query.order == name %} selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+    </details>
+  </form>
+</section>
+
+<section class="overview" aria-labelledby="h-overview">
+<div class="ov-head"><h2 id="h-overview">Overview</h2><span class="muted">How the {{ total }} matching alert{{ '' if total == 1 else 's' }} spread by severity, time and source</span></div>
+<div class="charts">
+  <section class="panel" aria-labelledby="h-sev">
+    <header><h2 id="h-sev">Severity</h2></header>
+    <div class="body donut-wrap">
+      <div class="donut" role="img" aria-label="Severity split: {% for s in view.severity %}{{ s.count }} {{ s.label }}{% if not loop.last %}, {% endif %}{% endfor %}" style="background: conic-gradient({{ view.donut }})">
+        <div><strong>{{ view.total }}</strong></div>
+      </div>
+      <ul class="legend">
+        {% for s in view.severity %}
+        <li><a href="{{ link(severity=s.label, page=None) }}"><span class="sev sev-{{ s.label }}">{{ s.label }}</span><span class="n">{{ s.count }}</span></a></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="h-time">
+    {% set peak = (view.timeline | map(attribute='count') | max) if view.timeline else 0 %}
+    <header><h2 id="h-time">Alerts over time</h2><span class="muted">{{ view.timeline | length }} slices, UTC</span></header>
+    <div class="body">
+      <div class="histo">
+        <div class="yaxis" aria-hidden="true"><span>{{ peak }}</span><span>{{ (peak / 2) | round(1) | string | replace('.0', '') }}</span><span>0</span></div>
+        <div class="hist" role="img" aria-label="Alerts over time from {{ view.timeline_start }} to {{ view.timeline_end }}, at most {{ peak }} per slice">
+          {% for bar in view.timeline %}<div{% if not bar.count %} class="zero"{% else %} style="height: {{ [bar.percent, 4] | max }}%"{% endif %} title="{{ bar.label }}: {{ bar.count }} alert(s)"></div>{% endfor %}
+        </div>
+      </div>
+      <div class="axis"><span>{{ view.timeline_start }}</span><span>{{ view.timeline_end }}</span></div>
+    </div>
+  </section>
+  <section class="panel tops" aria-labelledby="h-src">
+    <header><h2 id="h-src">Top sources</h2><span class="muted">Top sources ({{ data.source_count }} in total)</span></header>
+    <div class="body">
+      <ul class="bars">
+        {% for bar in view.top_sources %}
+        <li><a href="{{ link(source=bar.label, page=None) }}" aria-label="{{ bar.label }}: {{ bar.count }} alert(s), highest severity {{ bar.level }}"><span class="mono">{{ bar.label }}</span><span class="track"><i class="{{ bar.level }}" style="width: {{ [bar.percent, 3] | max }}%"></i></span><span class="n">{{ bar.count }}</span></a></li>
+        {% else %}
+        <li class="muted">No alert matches.</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+</div>
+</section>
+
+<section id="alerts" class="panel" aria-labelledby="h-alerts">
+  <div class="queue-head">
+    <h2 id="h-alerts">Alerts</h2>
+    <p class="ro">Read-only view: inspect and filter alerts; nothing here changes the data.</p>
+  </div>
+  {% if rows %}
+  {% macro th(key, title) %}<th scope="col"{% if query.sort == key %} aria-sort="{{ 'ascending' if query.order == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_link(key) }}">{{ title }}</a></th>{% endmacro %}
+  <table class="alerts">
+    <thead>
+      <tr>
+        {{ th('score', 'Score') }}
+        <th scope="col">Severity</th>
+        {{ th('rule', 'Rule') }}
+        <th scope="col">Type</th>
+        {{ th('source', 'Source IP') }}
+        {{ th('time', 'Start') }}
+        <th scope="col">End</th>
+        {{ th('events', 'Events') }}
+        {{ th('occurrences', 'Repeats') }}
+        <th scope="col"><span class="sr">Detail</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr class="alert s-{{ row.severity }}">
+        <td><span class="score">{{ row.score }}<span class="meter" aria-hidden="true"><i style="width: {{ row.score }}%"></i></span></span></td>
+        <td><span class="sev sev-{{ row.severity }}">{{ row.severity }}</span></td>
+        <td class="rule"><a href="{{ link(rule=row.rule_id, page=None) }}" title="Show only {{ row.rule_id }}">{{ row.rule_id }}</a> <span>{{ row.rule_name }}</span></td>
+        <td><span class="type {{ row.detection_type }}">{{ row.detection_type }}</span></td>
+        <td class="mono">{{ row.source_ip }}</td>
+        <td class="when"><b>{{ row.start[11:19] }}</b><span>{{ row.start[:10] }} UTC</span></td>
+        <td class="when"><b>{{ row.end[11:19] }}</b><span>{{ row.end[:10] }} UTC</span></td>
+        <td class="num">{{ row.event_count }}</td>
+        <td class="num">{{ row.duplicate_count }}</td>
+        <td><a class="open" href="{{ alert_url(row.alert_id) }}" aria-label="Open {{ row.rule_id }} alert {{ row.alert_id }}">Open</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <nav class="pages" aria-label="Pages">
+    <span>Page {{ query.page }} of {{ pages }}</span>
+    <span class="pg">
+    {% if query.page > 1 %}<a class="prev" href="{{ link(page=(query.page - 1) | string) }}">Previous</a>{% endif %}
+    {% if query.page < pages %}<a class="next" href="{{ link(page=(query.page + 1) | string) }}">Next</a>{% endif %}
+    </span>
+  </nav>
+  {% else %}
+  <div class="empty-state">
+    <svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="#4cc6fb" stroke-width="1.5"/><path d="m15.5 15.5 5 5" stroke="#4cc6fb" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <p class="empty">No alert matches the filters.</p>
+    <p>Remove a filter above or <a href="{{ reset_url }}">clear all filters</a>.</p>
+  </div>
+  {% endif %}
+</section>
+
+<h2 class="analytics-title">More analysis</h2>
+<section id="summary" class="panel" aria-labelledby="h-attack">
+  <header><h2 id="h-attack">MITRE ATT&amp;CK coverage</h2><span class="muted">{{ view.tactic_coverage }} of {{ view.tactics | length }} tactics observed</span></header>
+  <div class="body attack">
+    {% for t in view.tactics %}
+    <div class="tac{% if t.count %} hit{% endif %}"{% if t.count %} style="--h: {{ t.percent }}"{% endif %}><span>{{ t.label }}</span><b>{{ t.count }}</b></div>
+    {% endfor %}
+  </div>
+</section>
+<div class="lower">
+  <section class="panel" aria-labelledby="h-type">
+    <header><h2 id="h-type">Detection type</h2></header>
+    <div class="body">
+      <table class="mini">
+        <tr><th scope="col">Type</th><th scope="col" class="num">Alerts</th><th scope="col" class="num">Occurrences</th></tr>
+        {% for line in data.by_type %}
+        <tr><td><a href="{{ link(type=line.label, page=None) }}">{{ line.label }}</a></td><td class="num">{{ line.alerts }}</td><td class="num">{{ line.occurrences }}</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </section>
+  <section class="panel" id="by-rule" aria-labelledby="h-rule">
+    <header><h2 id="h-rule">By rule or model</h2></header>
+    <div class="body">
+      <table class="mini">
+        <tr><th scope="col">Rule</th><th scope="col" class="num">Alerts</th><th scope="col" class="num">Occurrences</th></tr>
+        {% for line in data.by_rule %}
+        <tr><td><a class="mono" href="{{ link(rule=line.label, page=None) }}">{{ line.label }}</a></td><td class="num">{{ line.alerts }}</td><td class="num">{{ line.occurrences }}</td></tr>
+        {% else %}
+        <tr><td colspan="3" class="muted">No alert matches.</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="h-data">
+    <header><h2 id="h-data">Data source</h2></header>
+    <div class="body">
+      <table class="mini facts">
+        <tr><th scope="row">Alerts file</th><td class="mono">{{ snapshot.alerts_file }}</td></tr>
+        <tr><th scope="row">Events file</th><td class="mono">{{ snapshot.events_file }}</td></tr>
+        <tr><th scope="row">Alerts in the file</th><td class="num">{{ all_count }}</td></tr>
+        <tr><th scope="row">Alerts matching the filters</th><td class="num">{{ total }}</td></tr>
+        <tr><th scope="row">Occurrences (incl. merged repeats)</th><td class="num">{{ data.occurrence_count }}</td></tr>
+      </table>
+    </div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

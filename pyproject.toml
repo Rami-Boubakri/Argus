@@ -26,6 +26,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
+    "flask>=3.0",
     "matplotlib>=3.11.2",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
@@ -37,6 +38,11 @@ dev = [
 
 [project.scripts]
 argus = "argus.cli.main:app"
+
+[project.optional-dependencies]
+dashboard = [
+    "flask>=3.0",
+]
 
 [tool.ruff]
 line-length = 100

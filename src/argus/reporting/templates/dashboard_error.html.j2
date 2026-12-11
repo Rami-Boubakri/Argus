@@ -1,0 +1,17 @@
+{% extends "dashboard_base.html.j2" %}
+{% block title %}Error {{ status }} - Argus console{% endblock %}
+{% block styles %}
+  .state { max-width: 600px; margin: 72px auto; text-align: center; padding: var(--s6); }
+  .state .code { font: 700 3rem/1 var(--mono); color: var(--sev-critical); margin: var(--s2) 0 var(--s3); }
+  .state h2 { font-size: var(--fs-lg); margin-bottom: var(--s4); }
+  .state .notice { text-align: left; margin-bottom: var(--s5); font-size: var(--fs-md); }
+{% endblock %}
+{% block content %}
+<section id="error" class="panel state" aria-label="Error">
+  <svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2z" fill="none" stroke="#ff6b85" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 10v4.5M12 17v.5" stroke="#ff6b85" stroke-width="1.8" stroke-linecap="round"/></svg>
+  <div class="code" aria-hidden="true">{{ status }}</div>
+  <h2>Error {{ status }}</h2>
+  <p class="notice error">{{ message }}</p>
+  <p><a class="btn primary" href="{{ url_for('index') }}">Back to the alerts</a></p>
+</section>
+{% endblock %}

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="Argus">
+<meta name="color-scheme" content="dark">
+<title>{% block title %}Argus console{% endblock %}</title>
+<style>
+  /* Palette checked with a WCAG script: every text colour is at least 5.5:1 on every surface. */
+  :root {
+    --bg: #070b12; --bg-2: #0b111c; --panel: #0f1724; --panel-2: #141e2e; --raise: #1a2638;
+    --line: #1f2c42; --line-2: #2b3c58;
+    --text: #e7eef8; --soft: #c3cede; --muted: #9eacc1;
+    --accent: #4cc6fb; --ok: #34d399;
+    --sev-critical: #ff6b85; --sev-high: #ff9d5c; --sev-medium: #f6c344; --sev-low: #5ccbff;
+    --anomaly: #c9bcff;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+    --r1: 6px; --r2: 10px;
+    --fs-xs: 0.8rem; --fs-sm: 0.875rem; --fs-md: 0.95rem; --fs-lg: 1.25rem; --fs-xl: 2rem;
+    --mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0; min-width: 980px; min-height: 100vh; color: var(--text); background: var(--bg);
+    font: 400 var(--fs-md)/1.5 system-ui, "Segoe UI", Inter, Roboto, Arial, sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  h1, h2, h3 { margin: 0; font-weight: 600; }
+  .mono { font-family: var(--mono); font-size: 0.9em; }
+  .muted { color: var(--muted); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .skip { position: fixed; left: var(--s4); top: -60px; background: var(--panel); padding: var(--s2) var(--s3); z-index: 9; border: 1px solid var(--accent); }
+  .skip:focus { top: var(--s2); }
+
+  /* app bar: quiet, so the eye goes to the numbers and the queue */
+  .appbar { display: flex; align-items: center; gap: var(--s5); height: 48px; padding: 0 var(--s6); background: var(--bg-2); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: var(--s2); color: var(--soft); font-size: var(--fs-sm); letter-spacing: 0.18em; font-weight: 600; }
+  .brand:hover { text-decoration: none; color: var(--text); }
+  .brand svg { display: block; }
+  .appnav { display: flex; gap: var(--s1); }
+  .appnav a { color: var(--muted); padding: 4px var(--s3); border-radius: var(--r1); font-size: var(--fs-sm); }
+  .appnav a[aria-current="page"] { color: var(--text); background: var(--raise); }
+  .appbar .spacer { flex: 1; }
+  .guard { font-size: var(--fs-sm); color: var(--muted); }
+  .guard .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: middle; }
+
+  main { padding: var(--s5) var(--s6); max-width: 1600px; margin: 0 auto; }
+  .panel { background: var(--panel); border-radius: var(--r2); }
+  .panel > header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4) 0; }
+  .panel > header h2 { font-size: var(--fs-sm); font-weight: 600; color: var(--soft); }
+  .panel > header .muted { font-size: var(--fs-xs); }
+  .panel .body { padding: var(--s3) var(--s4) var(--s4); }
+
+  /* severity badges: icon + word, colour is never the only signal */
+  .sev { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 6px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid currentColor; white-space: nowrap; }
+  .sev::before { font-size: 0.85em; line-height: 1; }
+  .sev-critical { color: var(--sev-critical); background: rgba(255, 107, 133, 0.12); } .sev-critical::before { content: "\25C6"; }
+  .sev-high { color: var(--sev-high); background: rgba(255, 157, 92, 0.12); } .sev-high::before { content: "\25B2"; }
+  .sev-medium { color: var(--sev-medium); background: rgba(246, 195, 68, 0.12); } .sev-medium::before { content: "\25CF"; }
+  .sev-low { color: var(--sev-low); background: rgba(92, 203, 255, 0.12); } .sev-low::before { content: "\25BC"; }
+
+  .notice { margin: 0; border-left: 3px solid var(--sev-medium); background: var(--panel-2); color: var(--text); padding: var(--s3) var(--s4); border-radius: var(--r1); }
+  .error { border-left-color: var(--sev-critical); }
+  .cut { color: var(--sev-high); font-style: italic; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 var(--s4); border-radius: var(--r1); border: 1px solid var(--line-2);
+    background: var(--raise); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--accent); text-decoration: none; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #03111b; }
+  .btn.primary:hover { background: #7dd6fd; }
+  footer.foot { max-width: 1600px; margin: 0 auto; padding: 0 var(--s6) var(--s5); font-size: var(--fs-xs); color: var(--muted); }
+{% block styles %}{% endblock %}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="appbar">
+  <a class="brand" href="{{ url_for('index') }}" aria-label="Argus console home">
+    <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 28 7v9c0 7-5 12-12 14C9 28 4 23 4 16V7z" fill="none" stroke="#4cc6fb" stroke-width="2"/><circle cx="16" cy="16" r="3.5" fill="#4cc6fb"/></svg>
+    ARGUS
+  </a>
+  <nav class="appnav" aria-label="Sections">
+    <a href="{{ url_for('index') }}"{% block nav_alerts %} aria-current="page"{% endblock %}>Alerts</a>
+    <a href="{{ url_for('api_alerts') }}">JSON API</a>
+  </nav>
+  <span class="spacer"></span>
+  <span class="guard"><span class="dot" aria-hidden="true"></span>Read-only &middot; no script &middot; local only</span>
+</header>
+<main id="main">
+{% block content %}{% endblock %}
+</main>
+<footer class="foot">Argus console (ARG-68). Raw log text is shown as text, with invisible characters written as escapes. Times are in UTC.</footer>
+</body>
+</html>
