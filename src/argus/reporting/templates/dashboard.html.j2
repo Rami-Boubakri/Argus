@@ -1,0 +1,160 @@
+{% extends "dashboard_base.html.j2" %}
+{% block title %}Alerts - Argus dashboard{% endblock %}
+{% block content %}
+{% if snapshot.status != "ok" %}
+<section id="notice">
+  <h2>No alerts to show</h2>
+  <p class="notice" data-status="{{ snapshot.status }}">{{ snapshot.message }}</p>
+  <p class="muted">The page reads the files again on every click: reload it after the next run.</p>
+</section>
+{% else %}
+<section id="overview">
+  <h2>Overview</h2>
+  <table class="summary">
+    <tr><th scope="row">Alerts file</th><td>{{ snapshot.alerts_file }}</td></tr>
+    <tr><th scope="row">Events file</th><td>{{ snapshot.events_file }}</td></tr>
+    <tr><th scope="row">Alerts in the file</th><td class="num">{{ all_count }}</td></tr>
+    <tr><th scope="row">Alerts matching the filters</th><td class="num">{{ total }}</td></tr>
+    <tr><th scope="row">Occurrences (incl. merged repeats)</th><td class="num">{{ data.occurrence_count }}</td></tr>
+  </table>
+  {% if snapshot.skipped %}
+  <p class="notice">{{ snapshot.skipped }} line(s) of {{ snapshot.alerts_file }} could not be loaded (invalid record or evidence missing from {{ snapshot.events_file }}).</p>
+  {% endif %}
+</section>
+
+<section id="filters">
+  <h2>Filters</h2>
+  <form class="filters" method="get" action="{{ reset_url }}">
+    <label>Severity
+      <select name="severity">
+        <option value="">All</option>
+        {% for name in severities %}
+        <option value="{{ name }}"{% if query.severity == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="type">
+        <option value="">All</option>
+        {% for name in types %}
+        <option value="{{ name }}"{% if query.detection_type == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Rule
+      <select name="rule">
+        <option value="">All</option>
+        {% for name in rule_ids %}
+        <option value="{{ name }}"{% if query.rule == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Source IP
+      <input type="text" name="source" value="{{ query.source or '' }}" maxlength="200">
+    </label>
+    <label>Search
+      <input type="text" name="q" value="{{ query.text or '' }}" maxlength="200">
+    </label>
+    <label>Sort by
+      <select name="sort">
+        {% for name in sorts %}
+        <option value="{{ name }}"{% if query.sort == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Order
+      <select name="order">
+        {% for name in orders %}
+        <option value="{{ name }}"{% if query.order == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Apply</button>
+    <a href="{{ reset_url }}">Reset</a>
+  </form>
+</section>
+
+<section id="summary">
+  <h2>Summary of the matching alerts</h2>
+  <div class="cards">
+    <table class="summary">
+      <caption>By severity</caption>
+      <tr><th>Severity</th><th>Alerts</th><th>Occurrences</th></tr>
+      {% for line in data.by_severity %}
+      <tr><td><a href="{{ link(severity=line.label, page=None) }}"><span class="sev sev-{{ line.label }}">{{ line.label }}</span></a></td><td class="num">{{ line.alerts }}</td><td class="num">{{ line.occurrences }}</td></tr>
+      {% endfor %}
+    </table>
+    <table class="summary">
+      <caption>By detection type</caption>
+      <tr><th>Type</th><th>Alerts</th><th>Occurrences</th></tr>
+      {% for line in data.by_type %}
+      <tr><td><a href="{{ link(type=line.label, page=None) }}">{{ line.label }}</a></td><td class="num">{{ line.alerts }}</td><td class="num">{{ line.occurrences }}</td></tr>
+      {% endfor %}
+    </table>
+    <table class="summary">
+      <caption>By rule or model</caption>
+      <tr><th>Rule</th><th>Alerts</th><th>Occurrences</th></tr>
+      {% for line in data.by_rule %}
+      <tr><td><a href="{{ link(rule=line.label, page=None) }}">{{ line.label }}</a></td><td class="num">{{ line.alerts }}</td><td class="num">{{ line.occurrences }}</td></tr>
+      {% else %}
+      <tr><td colspan="3" class="muted">No alert matches.</td></tr>
+      {% endfor %}
+    </table>
+    <table class="summary">
+      <caption>Top sources ({{ data.source_count }} in total)</caption>
+      <tr><th>Source IP</th><th>Alerts</th><th>Max severity</th></tr>
+      {% for line in data.top_sources %}
+      <tr><td><a href="{{ link(source=line.source_ip, page=None) }}">{{ line.source_ip }}</a></td><td class="num">{{ line.alerts }}</td><td><span class="sev sev-{{ line.max_severity }}">{{ line.max_severity }}</span></td></tr>
+      {% else %}
+      <tr><td colspan="3" class="muted">No alert matches.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+
+<section id="alerts">
+  <h2>Alerts</h2>
+  {% if rows %}
+  <table class="alerts">
+    <thead>
+      <tr>
+        <th><a href="{{ sort_link('score') }}">Score</a></th>
+        <th>Severity</th>
+        <th><a href="{{ sort_link('rule') }}">Rule</a></th>
+        <th>Type</th>
+        <th><a href="{{ sort_link('source') }}">Source IP</a></th>
+        <th><a href="{{ sort_link('time') }}">Start</a></th>
+        <th>End</th>
+        <th><a href="{{ sort_link('events') }}">Events</a></th>
+        <th><a href="{{ sort_link('occurrences') }}">Repeats</a></th>
+        <th>Detail</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr class="alert">
+        <td class="num">{{ row.score }}</td>
+        <td><span class="sev sev-{{ row.severity }}">{{ row.severity }}</span></td>
+        <td>{{ row.rule_id }} <span class="muted">{{ row.rule_name }}</span></td>
+        <td>{{ row.detection_type }}</td>
+        <td>{{ row.source_ip }}</td>
+        <td>{{ row.start }}</td>
+        <td>{{ row.end }}</td>
+        <td class="num">{{ row.event_count }}</td>
+        <td class="num">{{ row.duplicate_count }}</td>
+        <td><a href="{{ alert_url(row.alert_id) }}">Open</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <nav class="pages">
+    {% if query.page > 1 %}<a href="{{ link(page=(query.page - 1) | string) }}">Previous</a>{% endif %}
+    <span>Page {{ query.page }} of {{ pages }}</span>
+    {% if query.page < pages %}<a href="{{ link(page=(query.page + 1) | string) }}">Next</a>{% endif %}
+  </nav>
+  {% else %}
+  <p class="empty">No alert matches the filters.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

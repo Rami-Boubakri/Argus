@@ -1,0 +1,48 @@
+{% extends "dashboard_base.html.j2" %}
+{% block title %}{{ evidence.row.rule_id }} - Argus dashboard{% endblock %}
+{% block content %}
+{% set row = evidence.row %}
+<p><a href="{{ index_url }}">Back to the alerts</a></p>
+<section id="alert">
+  <h2>{{ row.rule_id }} <span class="muted">{{ row.rule_name }}</span></h2>
+  <dl class="facts">
+    <dt>Alert id</dt><dd>{{ row.alert_id }}</dd>
+    <dt>Type</dt><dd>{{ row.detection_type }}</dd>
+    <dt>Ruleset</dt><dd>{{ evidence.ruleset }}</dd>
+    <dt>Score and severity</dt><dd>{{ row.score }} <span class="sev sev-{{ row.severity }}">{{ row.severity }}</span></dd>
+    <dt>Description</dt><dd>{{ evidence.description }}{% if evidence.description_omitted %} <span class="cut">[{{ evidence.description_omitted }} more characters not shown]</span>{% endif %}</dd>
+    <dt>MITRE tactic</dt><dd>{{ evidence.mitre_tactic }}</dd>
+    <dt>MITRE technique</dt><dd>{{ evidence.mitre_technique }}</dd>
+    <dt>Source IP</dt><dd>{{ row.source_ip }} ({{ evidence.network }})</dd>
+    <dt>Country</dt><dd>{{ evidence.country }}</dd>
+    <dt>ASN organisation</dt><dd>{{ evidence.asn }}</dd>
+    <dt>Start</dt><dd>{{ row.start }}</dd>
+    <dt>End</dt><dd>{{ row.end }}</dd>
+    <dt>Events</dt><dd>{{ row.event_count }}</dd>
+    <dt>Occurrences</dt><dd>{{ evidence.occurrences }} (merged repeats: {{ row.duplicate_count }})</dd>
+  </dl>
+</section>
+<section id="evidence">
+  <h2>Evidence events</h2>
+  <table class="events">
+    <thead>
+      <tr><th>Time</th><th>Dataset</th><th>Action</th><th>Source IP</th><th>User</th><th>Raw log line</th></tr>
+    </thead>
+    <tbody>
+      {% for event in evidence.events %}
+      <tr class="event">
+        <td>{{ event.time }}</td>
+        <td>{{ event.dataset }}</td>
+        <td>{{ event.action }}</td>
+        <td>{{ event.source_ip }}</td>
+        <td>{{ event.user_name }}</td>
+        <td><pre class="raw">{{ event.original }}</pre>{% if event.original_omitted %}<span class="cut">[{{ event.original_omitted }} more characters not shown]</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if evidence.hidden_events %}
+  <p class="cut">{{ evidence.hidden_events }} more event(s) not shown.</p>
+  {% endif %}
+</section>
+{% endblock %}

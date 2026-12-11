@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="Argus">
+<title>{% block title %}Argus dashboard{% endblock %}</title>
+<style>
+  body { font-family: system-ui, "Segoe UI", Arial, sans-serif; margin: 2rem; color: #1f2933; }
+  h1 { margin-bottom: 0.25rem; }
+  h2 { margin-top: 1.75rem; border-bottom: 2px solid #d9e2ec; padding-bottom: 0.25rem; }
+  a { color: #0b69a3; }
+  .muted { color: #616e7c; }
+  .notice { border: 1px solid #f7c948; background: #fffbea; padding: 0.75rem 1rem; border-radius: 0.4rem; }
+  .error { border-color: #ab091e; background: #ffe3e3; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+  th, td { border: 1px solid #d9e2ec; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  th { background: #f0f4f8; }
+  td.num { text-align: right; }
+  table.summary { width: auto; }
+  .cards { display: flex; flex-wrap: wrap; gap: 0 3rem; }
+  .sev { font-weight: bold; padding: 0.1rem 0.4rem; border-radius: 0.25rem; }
+  .sev-low { background: #e3f8ff; color: #035388; }
+  .sev-medium { background: #fffbea; color: #8d2b0b; }
+  .sev-high { background: #ffe3e3; color: #ab091e; }
+  .sev-critical { background: #610316; color: #ffffff; }
+  form.filters { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-end; }
+  form.filters label { display: flex; flex-direction: column; font-size: 0.8rem; font-weight: bold; color: #486581; }
+  form.filters input, form.filters select, form.filters button { font-size: 0.9rem; padding: 0.3rem; }
+  nav.pages { margin: 0.75rem 0; display: flex; gap: 1rem; align-items: center; }
+  dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1.5rem; margin: 0.5rem 0; }
+  dl.facts dt { font-weight: bold; color: #486581; }
+  dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+  pre.raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; }
+  .cut { color: #ab091e; font-style: italic; }
+  footer { margin-top: 2rem; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="{{ url_for('index') }}">Argus alerts dashboard</a></h1>
+  <p class="muted">Read-only view of the enriched alerts. No script, no external file.</p>
+</header>
+{% block content %}{% endblock %}
+<footer class="muted">Argus dashboard (ARG-68). Raw log text is shown as text, with invisible characters written as escapes.</footer>
+</body>
+</html>
