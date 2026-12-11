@@ -1,48 +1,128 @@
 {% extends "dashboard_base.html.j2" %}
-{% block title %}{{ evidence.row.rule_id }} - Argus dashboard{% endblock %}
+{% block title %}{{ evidence.row.rule_id }} - Argus console{% endblock %}
+{% block styles %}
+  .back { display: inline-block; margin-bottom: var(--s3); font-size: var(--fs-sm); color: var(--soft); }
+  .back::before { content: "\2039  "; white-space: pre; }
+  .incident { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s5); align-items: center; padding: var(--s5); margin-bottom: var(--s3); border-left: 4px solid var(--sevc); }
+  .s-critical { --sevc: var(--sev-critical); } .s-high { --sevc: var(--sev-high); } .s-medium { --sevc: var(--sev-medium); } .s-low { --sevc: var(--sev-low); }
+  .tags { display: flex; gap: var(--s3); align-items: center; margin-bottom: var(--s2); flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); }
+  .tags .mono { color: var(--muted); }
+  .incident h2 { font-size: 1.5rem; }
+  .incident h2 .name { color: var(--soft); font-weight: 500; }
+  .desc { color: var(--soft); margin: var(--s2) 0 var(--s4); max-width: 80ch; }
+  .gauge { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--sevc) calc(var(--v) * 1%), var(--line) 0); }
+  .gauge > div { width: 94px; height: 94px; border-radius: 50%; background: var(--panel); display: grid; place-items: center; text-align: center; }
+  .gauge strong { display: block; font: 700 2rem/1 var(--mono); }
+  .gauge span { font-size: var(--fs-xs); color: var(--soft); }
+  .timeline { display: grid; grid-template-columns: 0.7fr 1.3fr 1.3fr 1fr 0.8fr; gap: 0; margin-bottom: var(--s4); padding: var(--s3) 0; }
+  .timeline > div { padding: 0 var(--s5); border-left: 1px solid var(--line-2); }
+  .timeline > div:first-child { border-left: 0; }
+  .timeline .k { font-size: var(--fs-sm); color: var(--soft); font-weight: 600; }
+  .timeline .v { font: 700 1.35rem/1.3 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+  .timeline .v small { font-size: var(--fs-sm); color: var(--soft); font-weight: 400; }
+  #evidence { margin-bottom: var(--s4); overflow: hidden; }
+  #evidence > header { padding-bottom: var(--s3); }
+  #evidence > header h2 { font-size: var(--fs-lg); color: var(--text); }
+  .term-scroll { max-height: 640px; overflow: auto; background: #05080d; }
+  table.events { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+  table.events th { position: sticky; top: 0; background: var(--panel-2); text-align: left; font-size: var(--fs-sm); font-weight: 700; color: var(--text); padding: 10px var(--s4); border-bottom: 2px solid var(--line-2); }
+  table.events td { padding: 10px var(--s4); border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.events tbody tr:hover td { background: rgba(76, 198, 251, 0.06); }
+  td.t { white-space: nowrap; font-family: var(--mono); }
+  td.t b { display: block; color: #8edcff; font-size: var(--fs-md); }
+  td.t span { color: var(--muted); font-size: var(--fs-xs); }
+  .what { white-space: nowrap; }
+  .what .act { color: #86efac; font-family: var(--mono); font-weight: 700; }
+  .what .usr { color: #ffd27a; font-family: var(--mono); font-weight: 700; }
+  .what .ip { font-family: var(--mono); color: var(--text); }
+  .what small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+  pre.raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-sm)/1.5 var(--mono); color: #b9c6d6; }
+  .hidden-note { padding: var(--s3) var(--s4); margin: 0; }
+  .ctx { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: var(--s5); align-items: start; }
+  .mitre { padding: var(--s4); border-radius: var(--r1); background: rgba(255, 157, 92, 0.10); box-shadow: inset 3px 0 0 var(--sev-high); }
+  .mitre .k { font-size: var(--fs-xs); color: var(--soft); font-weight: 600; }
+  .mitre .v { font-size: var(--fs-md); margin: 2px 0 var(--s3); }
+  .mitre .v:last-child { margin-bottom: 0; }
+  dl.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0; font-size: var(--fs-sm); max-width: 760px; }
+  dl.facts dt, dl.facts dd { padding: 7px 0; border-bottom: 1px solid var(--line); }
+  dl.facts dt { color: var(--soft); padding-right: var(--s5); }
+  dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 1300px) { .ctx { grid-template-columns: 260px minmax(0, 1fr); } .timeline .v { font-size: 1.05rem; } .timeline > div { padding: 0 var(--s3); } }
+{% endblock %}
 {% block content %}
 {% set row = evidence.row %}
-<p><a href="{{ index_url }}">Back to the alerts</a></p>
-<section id="alert">
-  <h2>{{ row.rule_id }} <span class="muted">{{ row.rule_name }}</span></h2>
-  <dl class="facts">
-    <dt>Alert id</dt><dd>{{ row.alert_id }}</dd>
-    <dt>Type</dt><dd>{{ row.detection_type }}</dd>
-    <dt>Ruleset</dt><dd>{{ evidence.ruleset }}</dd>
-    <dt>Score and severity</dt><dd>{{ row.score }} <span class="sev sev-{{ row.severity }}">{{ row.severity }}</span></dd>
-    <dt>Description</dt><dd>{{ evidence.description }}{% if evidence.description_omitted %} <span class="cut">[{{ evidence.description_omitted }} more characters not shown]</span>{% endif %}</dd>
-    <dt>MITRE tactic</dt><dd>{{ evidence.mitre_tactic }}</dd>
-    <dt>MITRE technique</dt><dd>{{ evidence.mitre_technique }}</dd>
-    <dt>Source IP</dt><dd>{{ row.source_ip }} ({{ evidence.network }})</dd>
-    <dt>Country</dt><dd>{{ evidence.country }}</dd>
-    <dt>ASN organisation</dt><dd>{{ evidence.asn }}</dd>
-    <dt>Start</dt><dd>{{ row.start }}</dd>
-    <dt>End</dt><dd>{{ row.end }}</dd>
-    <dt>Events</dt><dd>{{ row.event_count }}</dd>
-    <dt>Occurrences</dt><dd>{{ evidence.occurrences }} (merged repeats: {{ row.duplicate_count }})</dd>
-  </dl>
-</section>
-<section id="evidence">
-  <h2>Evidence events</h2>
-  <table class="events">
-    <thead>
-      <tr><th>Time</th><th>Dataset</th><th>Action</th><th>Source IP</th><th>User</th><th>Raw log line</th></tr>
-    </thead>
-    <tbody>
-      {% for event in evidence.events %}
-      <tr class="event">
-        <td>{{ event.time }}</td>
-        <td>{{ event.dataset }}</td>
-        <td>{{ event.action }}</td>
-        <td>{{ event.source_ip }}</td>
-        <td>{{ event.user_name }}</td>
-        <td><pre class="raw">{{ event.original }}</pre>{% if event.original_omitted %}<span class="cut">[{{ event.original_omitted }} more characters not shown]</span>{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% if evidence.hidden_events %}
-  <p class="cut">{{ evidence.hidden_events }} more event(s) not shown.</p>
-  {% endif %}
+<a class="back" href="{{ index_url }}">Back to the alerts</a>
+<section id="alert" aria-labelledby="h-incident">
+  <div class="panel incident s-{{ row.severity }}">
+    <div>
+      <div class="tags">
+        <span class="sev sev-{{ row.severity }}">{{ row.severity }}</span>
+        <span>{{ row.detection_type }} alert</span>
+        <span class="mono">ID {{ row.alert_id }}</span>
+      </div>
+      <h2 id="h-incident">{{ row.rule_id }} <span class="name">{{ row.rule_name }}</span></h2>
+      <p class="desc">{{ evidence.description }}{% if evidence.description_omitted %} <span class="cut">[{{ evidence.description_omitted }} more characters not shown]</span>{% endif %}</p>
+      <a class="btn primary" href="#evidence">Review evidence ({{ evidence.events | length }} events)</a>
+    </div>
+    <div class="gauge s-{{ row.severity }}" role="img" aria-label="Risk score {{ row.score }} of 100, severity {{ row.severity }}" style="--v: {{ row.score }}">
+      <div><div><strong>{{ row.score }}</strong><span>risk / 100</span></div></div>
+    </div>
+  </div>
+
+  <div class="panel timeline" aria-label="Timeline summary">
+    <div><div class="k">Events</div><div class="v">{{ row.event_count }}</div></div>
+    <div><div class="k">First seen</div><div class="v">{{ row.start[11:19] }} <small>{{ row.start[:10] }} UTC</small></div></div>
+    <div><div class="k">Last seen</div><div class="v">{{ row.end[11:19] }} <small>{{ row.end[:10] }} UTC</small></div></div>
+    <div><div class="k">Source IP</div><div class="v">{{ row.source_ip }}</div></div>
+    <div><div class="k">Occurrences</div><div class="v">{{ evidence.occurrences }}</div></div>
+  </div>
+
+  <section id="evidence" class="panel" aria-labelledby="h-evidence">
+    <header><h2 id="h-evidence">Evidence events</h2><span class="muted">{{ evidence.events | length }} shown, oldest first</span></header>
+    <div class="term-scroll" tabindex="0" role="region" aria-label="Evidence log, scrollable">
+    <table class="events">
+      <thead>
+        <tr><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Raw log line</th></tr>
+      </thead>
+      <tbody>
+        {% for event in evidence.events %}
+        <tr class="event">
+          <td class="t"><b>{{ event.time[11:19] }}</b><span>{{ event.time[:10] }}</span></td>
+          <td class="what"><span class="act">{{ event.action }}</span> by <span class="usr">{{ event.user_name }}</span> from <span class="ip">{{ event.source_ip }}</span><small>{{ event.dataset }}</small></td>
+          <td><pre class="raw">{{ event.original }}</pre>{% if event.original_omitted %}<span class="cut">[{{ event.original_omitted }} more characters not shown]</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if evidence.hidden_events %}
+    <p class="cut hidden-note">{{ evidence.hidden_events }} more event(s) not shown.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="h-facts">
+    <header><h2 id="h-facts">Context</h2><span class="muted">{{ evidence.ruleset }}</span></header>
+    <div class="body ctx">
+      <div class="mitre" aria-label="MITRE ATT&amp;CK mapping">
+        <div class="k">MITRE ATT&amp;CK tactic</div><div class="v">{{ evidence.mitre_tactic }}</div>
+        <div class="k">Technique</div><div class="v">{{ evidence.mitre_technique }}</div>
+      </div>
+      <dl class="facts">
+        <dt>Alert id</dt><dd>{{ row.alert_id }}</dd>
+        <dt>Type</dt><dd>{{ row.detection_type }}</dd>
+        <dt>Ruleset</dt><dd>{{ evidence.ruleset }}</dd>
+        <dt>Score and severity</dt><dd>{{ row.score }} <span class="sev sev-{{ row.severity }}">{{ row.severity }}</span></dd>
+        <dt>MITRE tactic</dt><dd>{{ evidence.mitre_tactic }}</dd>
+        <dt>MITRE technique</dt><dd>{{ evidence.mitre_technique }}</dd>
+        <dt>Source IP</dt><dd>{{ row.source_ip }} ({{ evidence.network }})</dd>
+        <dt>Country</dt><dd>{{ evidence.country }}</dd>
+        <dt>ASN organisation</dt><dd>{{ evidence.asn }}</dd>
+        <dt>Start</dt><dd>{{ row.start }}</dd>
+        <dt>End</dt><dd>{{ row.end }}</dd>
+        <dt>Events</dt><dd>{{ row.event_count }}</dd>
+        <dt>Occurrences</dt><dd>{{ evidence.occurrences }} (merged repeats: {{ row.duplicate_count }})</dd>
+      </dl>
+    </div>
+  </section>
 </section>
 {% endblock %}

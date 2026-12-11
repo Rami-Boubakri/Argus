@@ -29,11 +29,14 @@ from argus.reporting.dashboard import (
     DEFAULT_PORT,
     MAX_LIMIT,
     MAX_TEXT_CHARS,
+    MITRE_TACTICS,
     ORDERS,
     SORT_KEYS,
     AlertStore,
+    ChartBar,
     DashboardQuery,
     QueryError,
+    build_console_view,
     build_parser,
     create_app,
     filter_alerts,
@@ -571,7 +574,9 @@ def test_index_summary_follows_the_filters(client: FlaskClient) -> None:
     html = client.get("/?type=rule").get_data(as_text=True)
     assert 'Alerts matching the filters</th><td class="num">3</td>' in html
     assert 'Alerts in the file</th><td class="num">4</td>' in html
-    assert "AN-ZSCORE" not in html.split('id="alerts"')[0].split("By rule or model")[1]
+    by_rule = html.split('id="by-rule"')[1].split("</section>")[0]
+    assert "SL-AUTH-001" in by_rule
+    assert "AN-ZSCORE" not in by_rule
 
 
 def test_index_filter_form_keeps_the_selected_values(client: FlaskClient) -> None:
@@ -658,6 +663,9 @@ def test_alert_page_shows_the_evidence(client: FlaskClient) -> None:
     assert "3 (merged repeats: 2)" in html
     assert html.count('<tr class="event">') == 2
     assert f'<pre class="raw">{RAW}</pre>' in html
+    assert '<a class="btn primary" href="#evidence">Review evidence (2 events)</a>' in html
+    assert html.index('id="evidence"') < html.index("<dt>Alert id</dt>")  # evidence first
+    assert '<span class="usr">root</span>' in html
     assert 'href="/">Back to the alerts</a>' in html
 
 
@@ -896,6 +904,182 @@ def test_pages_have_no_script_and_no_external_link(client: FlaskClient) -> None:
         assert "http://" not in html
         assert "https://" not in html
         assert "<link" not in html
+
+
+# --- the console view (charts) ----------------------------------------------------
+def view_of(items: list[ReportAlert], buckets: int = 3) -> Any:
+    data = build_report_data((), items, generated_at=T0)
+    return build_console_view(items, data, buckets=buckets)
+
+
+def test_console_view_counts_the_headline_numbers(alerts: list[ReportAlert]) -> None:
+    view = view_of(alerts)
+    assert (view.total, view.critical, view.high, view.sources) == (4, 1, 1, 4)
+    assert (view.rule_alerts, view.anomaly_alerts) == (3, 1)
+    assert (view.max_score, view.max_severity) == (95, "critical")
+
+
+def test_console_view_severity_slices_and_donut(alerts: list[ReportAlert]) -> None:
+    view = view_of(alerts)
+    assert view.severity == (
+        ChartBar("critical", 1, 25, "critical"),
+        ChartBar("high", 1, 25, "high"),
+        ChartBar("medium", 1, 25, "medium"),
+        ChartBar("low", 1, 25, "low"),
+    )
+    assert view.donut == (
+        "var(--sev-critical) 0% 25%, var(--sev-high) 25% 50%, "
+        "var(--sev-medium) 50% 75%, var(--sev-low) 75% 100%"
+    )
+
+
+def test_console_view_donut_skips_empty_severities(alerts: list[ReportAlert]) -> None:
+    view = view_of([alerts[0], alerts[2]])  # one high and one medium
+    assert view.donut == "var(--sev-high) 0% 50%, var(--sev-medium) 50% 100%"
+    assert [bar.percent for bar in view.severity] == [0, 50, 50, 0]
+
+
+def test_console_view_timeline_uses_equal_slices(alerts: list[ReportAlert]) -> None:
+    view = view_of(alerts, buckets=3)  # alerts at minutes 0, 10, 20 and 30
+    assert [bar.count for bar in view.timeline] == [1, 1, 2]
+    assert [bar.percent for bar in view.timeline] == [50, 50, 100]
+    assert [bar.label for bar in view.timeline] == [
+        "2026-11-01 08:00:00 UTC",
+        "2026-11-01 08:10:00 UTC",
+        "2026-11-01 08:20:00 UTC",
+    ]
+    assert (view.timeline_start, view.timeline_end) == (
+        "2026-11-01 08:00:00 UTC",
+        "2026-11-01 08:30:00 UTC",
+    )
+
+
+def test_console_view_timeline_with_one_moment(alerts: list[ReportAlert]) -> None:
+    view = view_of([alerts[0]], buckets=4)
+    assert [bar.count for bar in view.timeline] == [1, 0, 0, 0]
+    assert view.timeline_start == view.timeline_end == "2026-11-01 08:00:00 UTC"
+
+
+def test_console_view_mitre_tactics_in_kill_chain_order(alerts: list[ReportAlert]) -> None:
+    view = view_of(alerts)
+    assert [bar.label for bar in view.tactics] == list(MITRE_TACTICS)
+    counts = {bar.label: bar.count for bar in view.tactics}
+    assert counts["Credential Access"] == counts["Reconnaissance"] == counts["Discovery"] == 1
+    assert sum(counts.values()) == 3  # the anomaly has no MITRE mapping
+    assert view.tactic_coverage == 3
+    assert {bar.percent for bar in view.tactics} == {0, 100}
+
+
+def test_console_view_ignores_a_tactic_outside_the_matrix() -> None:
+    odd = MitreTechnique("TA0099", "Custom Tactic", "T1999", "Custom")
+    item = ReportAlert(make_alert([make_event("x1")], "a-odd", mitre=odd))
+    view = view_of([item])
+    assert view.tactic_coverage == 0
+    assert all(bar.count == 0 and bar.percent == 0 for bar in view.tactics)
+
+
+def test_console_view_top_sources_have_bar_sizes(alerts: list[ReportAlert]) -> None:
+    extra = ReportAlert(make_alert([make_event("x2", minute=5)], "a-more", score=80))
+    view = view_of([*alerts, extra])
+    bars = {bar.label: bar for bar in view.top_sources}
+    assert bars[SCANNER] == ChartBar(SCANNER, 2, 100, "high")
+    assert bars[INTERNAL] == ChartBar(INTERNAL, 1, 50, "critical")
+    assert sorted(bar.percent for bar in view.top_sources) == [50, 50, 50, 100]
+
+
+def test_console_view_of_nothing() -> None:
+    view = view_of([])
+    assert (view.total, view.max_score, view.max_severity) == (0, 0, "")
+    assert view.donut == "var(--line) 0% 100%"
+    assert view.timeline == ()
+    assert view.top_sources == ()
+    assert (view.timeline_start, view.timeline_end) == ("-", "-")
+    assert all(bar.percent == 0 for bar in view.severity)
+
+
+def test_console_view_refuses_zero_buckets(alerts: list[ReportAlert]) -> None:
+    with pytest.raises(ValueError, match="buckets"):
+        view_of(alerts, buckets=0)
+
+
+def test_index_draws_the_console(client: FlaskClient) -> None:
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="kpis"' in html
+    assert "conic-gradient(var(--sev-critical) 0% 25%" in html
+    assert 'aria-label="Severity split: 1 critical, 1 high, 1 medium, 1 low"' in html
+    assert "MITRE ATT&amp;CK coverage" in html
+    assert "3 of 14 tactics observed" in html
+    assert (
+        '<th scope="col" aria-sort="descending"><a href="/?sort=score&amp;order=asc">Score</a></th>'
+        in html
+    )
+    assert 'class="alert s-critical"' in html
+    assert 'class="chip"' not in html  # no filter, no chip
+    assert "Showing <strong>4</strong> of 4 alerts" in html
+    assert 'class="kpi crit" href="/?severity=critical"' in html
+    assert 'href="/?rule=SL-AUTH-001" title="Show only SL-AUTH-001"' in html
+    assert "Read-only view: inspect and filter alerts; nothing here changes the data." in html
+
+
+def test_kpi_cards_are_links_with_a_visible_cue(client: FlaskClient) -> None:
+    html = client.get("/").get_data(as_text=True)
+    assert '<a class="kpi" href="/"' in html
+    assert 'class="kpi crit" href="/?severity=critical"' in html
+    assert 'class="kpi high" href="/?severity=high"' in html
+    for cue in ("View all &rarr;", "View critical &rarr;", "View high &rarr;"):
+        assert f'<span class="k-cue">{cue}</span>' in html
+
+
+def test_kpi_links_keep_the_other_filters(client: FlaskClient) -> None:
+    html = client.get("/?type=rule&page=1").get_data(as_text=True)
+    assert 'class="kpi crit" href="/?type=rule&amp;severity=critical"' in html
+
+
+def test_top_source_rows_link_to_the_source_filter(client: FlaskClient) -> None:
+    html = client.get("/").get_data(as_text=True)
+    bars = html.split('<ul class="bars">')[1].split("</ul>")[0]
+    for ip in (SCANNER, INTERNAL, SMALL):
+        assert f'<a href="/?source={ip}" aria-label="{ip}: 1 alert(s)' in bars
+    assert bars.count("<a ") == bars.count("<li>")  # every row is a link
+
+
+def test_severity_legend_items_are_links(client: FlaskClient) -> None:
+    html = client.get("/?type=rule").get_data(as_text=True)
+    legend = html.split('<ul class="legend">')[1].split("</ul>")[0]
+    for name in ("critical", "high", "medium", "low"):
+        assert f'<a href="/?type=rule&amp;severity={name}">' in legend
+
+
+def test_more_filters_disclosure_counts_what_is_set(client: FlaskClient) -> None:
+    plain = client.get("/").get_data(as_text=True)
+    assert "More filters: source IP and sort order</summary>" in plain
+    assert '<details class="more">' in plain
+    assert 'class="count"' not in plain
+    one = client.get("/?source=8.8.8.8").get_data(as_text=True)
+    assert '<details class="more" open>' in one
+    assert '<span class="count" aria-label="1 set">1</span>' in one
+    three = client.get("/?source=8.8.8.8&sort=time&order=asc").get_data(as_text=True)
+    assert '<span class="count" aria-label="3 set">3</span>' in three
+
+
+def test_overview_group_and_compact_timestamps(client: FlaskClient) -> None:
+    html = client.get("/").get_data(as_text=True)
+    assert '<h2 id="h-overview">Overview</h2>' in html
+    assert html.index('id="h-overview"') < html.index('id="alerts"')
+    assert '<td class="when"><b>08:00:00</b><span>2026-11-01 UTC</span></td>' in html
+
+
+def test_index_shows_a_removable_chip_per_filter(client: FlaskClient) -> None:
+    html = client.get("/?severity=high&q=root&sort=time").get_data(as_text=True)
+    assert html.count('class="chip"') == 2
+    assert 'class="clear" href="/">Clear all</a>' in html
+    assert "Showing <strong>1</strong> of 4 alerts" in html
+    assert 'href="/?q=root&amp;sort=time" aria-label="Remove the severity filter"' in html
+    assert 'href="/?severity=high&amp;sort=time" aria-label="Remove the search filter"' in html
+    assert (
+        '<th scope="col" aria-sort="descending">'
+        '<a href="/?severity=high&amp;q=root&amp;sort=time&amp;order=asc">Start</a></th>'
+    ) in html
 
 
 # --- command line ------------------------------------------------------------------

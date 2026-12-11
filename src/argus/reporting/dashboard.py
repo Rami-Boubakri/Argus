@@ -50,7 +50,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -61,7 +61,7 @@ from jinja2 import Environment
 from werkzeug.exceptions import NotFound
 
 from argus.export.jsonl import iter_jsonl, read_events
-from argus.models.schema import Alert
+from argus.models.schema import Alert, DetectionType, Severity
 from argus.reporting.html_report import (
     DETECTION_TYPE_ORDER,
     SEVERITY_ORDER,
@@ -72,6 +72,7 @@ from argus.reporting.html_report import (
     ReportData,
     build_report_data,
     create_environment,
+    format_timestamp,
     read_report_alerts,
 )
 
@@ -84,10 +85,14 @@ __all__ = [
     "MAX_TEXT_CHARS",
     "ORDERS",
     "SORT_KEYS",
+    "MITRE_TACTICS",
     "AlertStore",
+    "ChartBar",
+    "ConsoleView",
     "DashboardQuery",
     "QueryError",
     "Snapshot",
+    "build_console_view",
     "build_parser",
     "create_app",
     "filter_alerts",
@@ -116,6 +121,27 @@ STATUS_NO_ALERTS_FILE = "no_alerts_file"
 STATUS_NO_EVENTS_FILE = "no_events_file"
 STATUS_EMPTY = "empty"
 STATUS_UNREADABLE = "unreadable"
+
+TIMELINE_BUCKETS = 24  # bars in the alerts-over-time chart
+
+# The 14 enterprise ATT&CK tactics in kill-chain order, so the coverage row always has the
+# same shape and an empty cell shows a tactic no alert touched.
+MITRE_TACTICS: tuple[str, ...] = (
+    "Reconnaissance",
+    "Resource Development",
+    "Initial Access",
+    "Execution",
+    "Persistence",
+    "Privilege Escalation",
+    "Defense Evasion",
+    "Credential Access",
+    "Discovery",
+    "Lateral Movement",
+    "Collection",
+    "Command and Control",
+    "Exfiltration",
+    "Impact",
+)
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -402,6 +428,149 @@ class AlertStore:
 
 
 # ---------------------------------------------------------------------------
+# THE CONSOLE VIEW (charts and headline numbers, drawn with CSS only)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class ChartBar:
+    """One bar, slice or cell of a chart.
+
+    ``percent`` is the size in the chart (0..100, relative to the largest value, or to the
+    total for the severity slices) so the template only writes it into a CSS width or
+    height. ``level`` is a severity name or ``""``: it picks the colour, the label stays
+    in the text so the colour is never the only signal.
+    """
+
+    label: str
+    count: int
+    percent: int
+    level: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleView:
+    """Everything the console draws above the alert table, for the matching alerts.
+
+    The page has no script, so the charts are made in Python as plain numbers and the
+    template turns them into CSS (bar sizes, a conic-gradient donut).
+    """
+
+    total: int
+    critical: int
+    high: int
+    sources: int
+    rule_alerts: int
+    anomaly_alerts: int
+    max_score: int
+    max_severity: str
+    severity: tuple[ChartBar, ...]
+    donut: str
+    timeline: tuple[ChartBar, ...]
+    timeline_start: str
+    timeline_end: str
+    tactics: tuple[ChartBar, ...]
+    tactic_coverage: int
+    top_sources: tuple[ChartBar, ...]
+
+
+def _percent(count: int, largest: int) -> int:
+    return round(count * 100 / largest) if largest else 0
+
+
+def _donut(slices: Sequence[ChartBar], total: int) -> str:
+    """The stops of a CSS conic-gradient: one coloured arc per severity, by alert count."""
+    if not total:
+        return "var(--line) 0% 100%"
+    stops: list[str] = []
+    done = 0
+    for line in slices:
+        if not line.count:
+            continue
+        end = done + line.count
+        stops.append(f"var(--sev-{line.label}) {_percent(done, total)}% {_percent(end, total)}%")
+        done = end
+    return ", ".join(stops)
+
+
+def _timeline(items: Sequence[ReportAlert], buckets: int) -> tuple[ChartBar, ...]:
+    """Alerts per time slice between the first and the last alert (equal slices)."""
+    times = sorted(item.alert.timestamp for item in items)
+    if not times:
+        return ()
+    first, span = times[0], (times[-1] - times[0]).total_seconds()
+    counts = [0] * buckets
+    for ts in times:
+        offset = (ts - first).total_seconds()
+        counts[min(int(offset * buckets / span), buckets - 1) if span else 0] += 1
+    width = span / buckets
+    largest = max(counts)
+    return tuple(
+        ChartBar(
+            label=format_timestamp(first + timedelta(seconds=width * index)),
+            count=count,
+            percent=_percent(count, largest),
+        )
+        for index, count in enumerate(counts)
+    )
+
+
+def build_console_view(
+    items: Sequence[ReportAlert], data: ReportData, *, buckets: int = TIMELINE_BUCKETS
+) -> ConsoleView:
+    """The headline numbers and the charts of the console for the matching alerts.
+
+    ``data`` is the summary the report code already made for the same ``items`` (counts by
+    severity and the top sources), so both views always agree.
+    """
+    if buckets < 1:
+        raise ValueError("buckets must be at least 1")
+    total = len(items)
+    by_severity = {line.label: line.alerts for line in data.by_severity}
+    severity = tuple(
+        ChartBar(name, by_severity.get(name, 0), _percent(by_severity.get(name, 0), total), name)
+        for name in SEVERITY_ORDER
+    )
+    tactic_counts: dict[str, int] = dict.fromkeys(MITRE_TACTICS, 0)
+    for item in items:
+        mitre = item.alert.mitre
+        if mitre is not None and mitre.tactic_name in tactic_counts:
+            tactic_counts[mitre.tactic_name] += 1
+    most = max(tactic_counts.values())
+    tactics = tuple(
+        ChartBar(name, count, _percent(count, most)) for name, count in tactic_counts.items()
+    )
+    top = data.top_sources
+    largest_source = max((line.alerts for line in top), default=0)
+    best = max(items, key=lambda item: item.alert.score, default=None)
+    times = [item.alert.timestamp for item in items]
+    return ConsoleView(
+        total=total,
+        critical=by_severity.get(Severity.CRITICAL.value, 0),
+        high=by_severity.get(Severity.HIGH.value, 0),
+        sources=data.source_count,
+        rule_alerts=sum(1 for i in items if i.alert.detection_type is DetectionType.RULE),
+        anomaly_alerts=sum(1 for i in items if i.alert.detection_type is DetectionType.ANOMALY),
+        max_score=best.alert.score if best else 0,
+        max_severity=best.alert.severity.value if best else "",
+        severity=severity,
+        donut=_donut(severity, total),
+        timeline=_timeline(items, buckets),
+        timeline_start=format_timestamp(min(times)) if times else "-",
+        timeline_end=format_timestamp(max(times)) if times else "-",
+        tactics=tactics,
+        tactic_coverage=sum(1 for count in tactic_counts.values() if count),
+        top_sources=tuple(
+            ChartBar(
+                line.source_ip,
+                line.alerts,
+                _percent(line.alerts, largest_source),
+                line.max_severity,
+            )
+            for line in top
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
 # THE WEB APPLICATION
 # ---------------------------------------------------------------------------
 def _summary(items: Sequence[ReportAlert]) -> ReportData:
@@ -471,21 +640,25 @@ def create_app(alerts_path: PathLike, events_path: PathLike | None = None) -> Fl
     def not_found(error: NotFound) -> tuple[Response | str, int]:
         return _error(404, error.description or "Page not found.")
 
-    def listing() -> tuple[Snapshot, DashboardQuery, ReportData, tuple[AlertRow, ...], int]:
-        """Snapshot, query, summary of the matches, the rows of the page and the page count."""
+    def listing() -> tuple[
+        Snapshot, DashboardQuery, ReportData, tuple[AlertRow, ...], int, list[ReportAlert]
+    ]:
+        """Snapshot, query, summary of the matches, the rows of the page, the page count and
+        the matching alerts themselves (for the charts)."""
         snapshot = store.snapshot()
         query = parse_query(request.args)
-        data = _summary(filter_alerts(snapshot.alerts, query))
+        matches = filter_alerts(snapshot.alerts, query)
+        data = _summary(matches)
         rows = sort_rows(data.alerts, query.sort, query.order)
         pages = _pages(len(rows), query.limit)
         if query.page > pages:
             raise QueryError(f"page must be between 1 and {pages}")
         start = (query.page - 1) * query.limit
-        return snapshot, query, data, rows[start : start + query.limit], pages
+        return snapshot, query, data, rows[start : start + query.limit], pages, matches
 
     @app.get("/")
     def index() -> str:
-        snapshot, query, data, rows, pages = listing()
+        snapshot, query, data, rows, pages, matches = listing()
 
         def link(**changes: str | None) -> str:
             params = {**query.as_params(), **changes}
@@ -504,6 +677,8 @@ def create_app(alerts_path: PathLike, events_path: PathLike | None = None) -> Fl
             snapshot=snapshot,
             query=query,
             data=data,
+            view=build_console_view(matches, data),
+            loaded_at=format_timestamp(datetime.now(UTC)),
             rows=rows,
             total=len(data.alerts),
             pages=pages,
@@ -526,7 +701,7 @@ def create_app(alerts_path: PathLike, events_path: PathLike | None = None) -> Fl
 
     @app.get("/api/alerts")
     def api_alerts() -> Response:
-        snapshot, query, data, rows, pages = listing()
+        snapshot, query, data, rows, pages, _ = listing()
         return jsonify(
             status=snapshot.status,
             message=snapshot.message,
