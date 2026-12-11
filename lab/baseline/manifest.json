@@ -1,0 +1,59 @@
+{
+  "attack_markers": [],
+  "capture_id": "baseline-20261211T145607Z",
+  "end_utc": "2026-12-11T17:56:33Z",
+  "min_windows": 30,
+  "result": "PASS",
+  "rule_alerts": {},
+  "scenario": "baseline",
+  "sources": {
+    "auth": {
+      "events": 75,
+      "feature_rows": 53,
+      "file": "logs/auth.log",
+      "first_event_utc": "2026-12-11T14:56:07Z",
+      "last_event_utc": "2026-12-11T17:52:56Z",
+      "lines": 369,
+      "outcomes": {
+        "failure": 3,
+        "success": 72
+      },
+      "sha256": "6adf5b6f755d186fdb7d385ddc412048d1ef51e90f1a8199ff55543f97ff65ca",
+      "size_bytes": 46705,
+      "source_ips": [
+        "127.0.0.1",
+        "192.168.33.131"
+      ],
+      "users": [
+        "argus_normal"
+      ],
+      "windows": 36
+    },
+    "web": {
+      "events": 956,
+      "feature_rows": 58,
+      "file": "logs/access.log",
+      "first_event_utc": "2026-12-11T14:56:07Z",
+      "last_event_utc": "2026-12-11T17:55:18Z",
+      "lines": 956,
+      "sha256": "2d0ac00c1c129ce33e744dfc8106d707e3e48cacada38b426998965e8d23ba22",
+      "size_bytes": 235670,
+      "source_ips": [
+        "127.0.0.1",
+        "192.168.33.131"
+      ],
+      "status_codes": {
+        "200": 956
+      },
+      "user_agents": [
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0"
+      ],
+      "windows": 37
+    }
+  },
+  "start_utc": "2026-12-11T14:56:07Z",
+  "timezone": "Etc/UTC",
+  "window_minutes": 5
+}
