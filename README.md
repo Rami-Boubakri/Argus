@@ -4,23 +4,23 @@
 
 **Lightweight log-based SIEM and intrusion detection engine, written in Python.**
 
-Rule-based detection mapped to MITRE ATT&CK · Statistical and machine-learning anomaly detection · ECS-normalized events · Self-contained HTML incident reports
+Rule-based detection mapped to MITRE ATT&CK · Statistical and machine-learning anomaly detection · ECS-normalized events · Self-contained HTML incident reports · Local alerts dashboard · OCSF export
 
-[![CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml/badge.svg)](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11-blue)
-![Schema](https://img.shields.io/badge/schema-ECS-005571)
-![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK-red)
-![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen)
-![Security: Bandit](https://img.shields.io/badge/security-bandit-yellow.svg)
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+[CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
+Python
+Schema
+MITRE ATT&#38;CK
+Coverage
+Security&#58; Bandit
+[License&#58; MIT](LICENSE)
 
 </div>
 
 ---
 
-> **Project status:** active development, academic engineering project (TEK-UP, 2026).
-> The full pipeline (`detect` → `analyze` → `report`) is implemented and runs end to end.
-> Evaluation against real attack captures is in progress.
+> **Project status:** feature-complete academic engineering project (TEK-UP, 2026).
+> The full pipeline (`detect` → `train` → `analyze` → `report` / `export`) is implemented,
+> runs end to end and has been evaluated against controlled Hydra and Nikto lab captures.
 
 ## Table of contents
 
@@ -58,10 +58,11 @@ and analyses them in two complementary layers:
    Isolation Forest and a supervised Random Forest.
 
 Alerts from both layers are deduplicated, enriched with GeoIP context and presented in a
-standalone HTML incident report that an analyst can open offline.
+standalone HTML incident report that an analyst can open offline, in a local web
+dashboard, or as OCSF records for another security tool.
 
-Argus is designed for small environments, security labs and teaching: it runs from a
-single command line, needs no server or database, and every stage can be inspected,
+Argus is designed for small environments, security labs and teaching: it installs as a
+single `argus` command, needs no server or database, and every stage can be inspected,
 replayed and tested in isolation.
 
 ## Key capabilities
@@ -71,10 +72,11 @@ replayed and tested in isolation.
 | **Ingestion** | SSH authentication, Apache access (combined format) and syslog parsers; timestamps normalized to UTC; malformed records journalled without stopping the run |
 | **Normalization** | Centralized ECS-based Event and Alert schema shared by every stage |
 | **Rule detection** | YAML rule engine with sliding windows, thresholds, distinct counting, sequences and substring indicators; 8 rules covering credential access and reconnaissance |
-| **Anomaly detection** | Per-IP 5-minute feature windows; Z-score, Isolation Forest and Random Forest models |
+| **Anomaly detection** | Per-IP 5-minute feature windows; Z-score, Isolation Forest and a supervised Random Forest trained on labelled captures |
 | **Enrichment** | Alert deduplication with preserved evidence; GeoIP country and ASN |
-| **Reporting** | Single-file HTML incident report: summary by severity and detection type, alert table, per-alert evidence with raw log lines; no scripts, no external resources |
-| **Engineering** | File-based contracts between commands, deterministic outputs, standardized exit codes, 1,385 automated tests, ~99% line coverage; CI gates for linting, strict typing, Bandit and pip-audit on every pull request |
+| **Reporting** | Single-file HTML incident report (no scripts, no external resources), served locally with `argus report --open`; read-only alerts dashboard with filtering, sorting and per-alert evidence |
+| **Interoperability** | OCSF 1.10.0 export of events and alerts (JSON Lines), validated before it is written |
+| **Engineering** | File-based contracts between commands, deterministic outputs, standardized exit codes, 1,925 automated tests, ~99% line coverage; CI gates for linting, strict typing, Bandit and pip-audit on every pull request |
 
 ## Architecture
 
@@ -94,7 +96,6 @@ The detailed architecture documentation is available in the following resources:
 The issued diagrams describe the complete target architecture, including
 the supervised Random Forest model. Their implementation status markers
 represent the historical baseline `9b22c88`.
-
 
 ```mermaid
 flowchart LR
@@ -116,6 +117,9 @@ flowchart LR
     subgraph Reporting
         I --> J[HTML report]
         D --> J
+        I --> L[Alerts dashboard]
+        I --> M[OCSF export]
+        D --> M
     end
     J --> K[report.html]
 ```
@@ -140,24 +144,49 @@ For installation, configuration, CLI usage and alert interpretation, see the [AR
 ### Requirements
 
 - Python 3.11
-- [uv](https://docs.astral.sh/uv/) for environment and dependency management
+- [uv](https://docs.astral.sh/uv/) (recommended) or pip
 - Windows (Git Bash or PowerShell) or Linux
 
-### Installation
+### Install the `argus` command
+
+Argus installs as a command-line tool named `argus`. The `dashboard` extra adds Flask for
+the alerts dashboard; every other command works without it.
+
+With uv:
 
 ```bash
 git clone https://github.com/Rami-Boubakri/Argus.git
 cd Argus
-uv sync --locked
+uv tool install --editable ".[dashboard]"
+uv tool update-shell
 ```
 
-Verify the installation:
+Open a new terminal after `uv tool update-shell`, then verify the installation:
 
 ```bash
+argus --help
+```
+
+With pip, inside a virtual environment:
+
+```bash
+pip install ".[dashboard]"
+argus --help
+```
+
+### Project environment (development)
+
+To run the tests and quality gates, use the locked project environment instead. In this
+environment the command is run as `uv run argus`:
+
+```bash
+uv sync --locked --all-groups
 uv run argus --help
 ```
 
 ## Quick demo
+
+### Synthetic sample logs
 
 Run the complete pipeline on seeded, synthetic sample logs with one command:
 
@@ -187,16 +216,46 @@ console cannot display the output characters, prefix the command with
 
 Full walkthrough, expected output and what to look for: [docs/demo.md](docs/demo.md).
 
+### Final demonstration on the lab captures
+
+The final demonstration runs the whole pipeline (detect, train, analyze, report, OCSF
+export and evaluation) on the controlled baseline, Hydra and Nikto captures, and falls
+back to synthetic data when the captures are not available:
+
+```bash
+bash scripts/final_demo.sh
+```
+
+Everything is written to `data/final-demo/`, which is git-ignored; no tracked file is
+changed. Open the results with:
+
+```bash
+argus report --events data/final-demo/events.jsonl --alerts data/final-demo/alerts.enriched.jsonl -o data/final-demo/report.html --open
+argus dashboard --alerts data/final-demo/alerts.enriched.jsonl
+```
+
+Guide, expected results and presentation checklist: [docs/final_demo.md](docs/final_demo.md).
+
 ## CLI reference
 
 ```text
-argus detect   <log_directory>   Parse raw logs, apply detection rules
-argus train                      Train the supervised Random Forest model
+argus detect   "log_directory"   Parse raw logs, apply detection rules
+argus train                      Train the supervised Random Forest per log source
 argus analyze                    Run anomaly detection, deduplication and enrichment
-argus report                     Generate the HTML incident report
+argus report                     Generate the HTML incident report (optionally serve and open it)
+argus export                     Export events and alerts as OCSF records
+argus dashboard                  Explore the enriched alerts in a local web dashboard
 ```
 
-Run `uv run argus <command> --help` for the complete list of options.
+Run `argus "command" --help` for the complete list of options. Commands are run from the
+repository root, where `argus.toml` and the `rules` folder are. A complete run:
+
+```bash
+argus detect path/to/logs --events-output data/events.jsonl --alerts-output data/alerts.jsonl
+argus analyze --events data/events.jsonl --alerts data/alerts.jsonl -o data/alerts.enriched.jsonl
+argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.html --open
+argus dashboard --alerts data/alerts.enriched.jsonl
+```
 
 ### `argus detect`
 
@@ -204,7 +263,7 @@ Loads the configuration and rules, parses every supported file in the input dire
 evaluates the events against the rules, and exports events and rule alerts.
 
 ```bash
-uv run argus detect logs/ --rules rules --events-output data/events.jsonl --alerts-output data/alerts.jsonl
+argus detect logs/ --rules rules --events-output data/events.jsonl --alerts-output data/alerts.jsonl
 ```
 
 | Argument or option | Description | Default |
@@ -221,8 +280,20 @@ directory.
 
 ### `argus train`
 
-Trains the supervised Random Forest on labelled events and saves the model used by
-`argus analyze`. Without a trained model, `analyze` skips the Random Forest and reports it.
+Trains one supervised Random Forest per log source (`rf_auth`, `rf_web`) on labelled
+events and stores each model with its metadata and SHA-256 digest. `argus analyze` loads
+and verifies these models; without a trained model, it skips the Random Forest and
+reports it.
+
+```bash
+argus train --events data/events.jsonl --labels lab/ground_truth/labels.csv
+```
+
+| Option | Description | Default |
+|---|---|---|
+| `--events` | Normalized events of a capture that contains attacks | `data/events.jsonl` |
+| `--labels` | Ground truth: `source_ip`, `start_utc`, `end_utc` of every attack | `lab/ground_truth/labels.csv` |
+| `--model-dir` | Directory for the models | `model_dir` of `[analytics.random_forest]` |
 
 ### `argus analyze`
 
@@ -230,22 +301,24 @@ Builds per-IP feature windows from the events, runs the anomaly models, merges t
 anomaly alerts with the rule alerts, deduplicates them and adds GeoIP context.
 
 ```bash
-uv run argus analyze --events data/events.jsonl --alerts data/alerts.jsonl -o data/alerts.enriched.jsonl
+argus analyze --events data/events.jsonl --alerts data/alerts.jsonl -o data/alerts.enriched.jsonl
 ```
 
-| Option | Description |
-|---|---|
-| `--events` | Normalized events from `argus detect` |
-| `--alerts` | Rule alerts from `argus detect` |
-| `-o`, `--output` | Enriched alerts (JSONL) |
-| `--baseline` | Optional events file of normal activity used to fit the unsupervised models |
+| Option | Description | Default |
+|---|---|---|
+| `--events` | Normalized events from `argus detect` | `data/events.jsonl` |
+| `--alerts` | Rule alerts from `argus detect` | `data/alerts.jsonl` |
+| `-o`, `--output` | Enriched alerts (JSONL) | `data/alerts.enriched.jsonl` |
+| `--baseline` | Optional events file of normal activity used to fit the unsupervised models | none |
 
 ### `argus report`
 
-Generates the standalone HTML incident report.
+Generates the standalone HTML incident report. With `--open`, it also serves the report
+on `http://127.0.0.1` and opens it in the default web browser until Ctrl+C, which avoids
+depending on the program associated with `.html` files.
 
 ```bash
-uv run argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.html
+argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.html --open
 ```
 
 | Option | Description | Default |
@@ -253,6 +326,41 @@ uv run argus report --events data/events.jsonl --alerts data/alerts.enriched.jso
 | `--events` | Normalized events (JSONL) | `data/events.jsonl` |
 | `--alerts` | Enriched alerts from `argus analyze` | `data/alerts.enriched.jsonl` |
 | `-o`, `--output` | HTML report | `reports/report.html` |
+| `--open` | Serve the report locally and open it in the browser | off |
+| `--port` | Port used by `--open` (0 picks a free port) | `8060` |
+
+### `argus export`
+
+Exports the events and the enriched alerts as OCSF 1.10.0 records and validates every
+record before the command succeeds.
+
+```bash
+argus export --format ocsf --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o exports/ocsf
+```
+
+| Option | Description | Default |
+|---|---|---|
+| `--format` | Export format (only `ocsf`) | `ocsf` |
+| `--events` | Normalized events (JSONL) | `data/events.jsonl` |
+| `--alerts` | Enriched alerts from `argus analyze` | `data/alerts.enriched.jsonl` |
+| `-o`, `--output` | Directory for `alerts.ocsf.jsonl` and `events.ocsf.jsonl` | `exports/ocsf` |
+
+### `argus dashboard`
+
+Starts the read-only alerts dashboard and opens it in the default browser. It runs until
+Ctrl+C and requires the `dashboard` extra (Flask).
+
+```bash
+argus dashboard --alerts data/alerts.enriched.jsonl
+```
+
+| Option | Description | Default |
+|---|---|---|
+| `--alerts` | Enriched alerts from `argus analyze` | `data/alerts.enriched.jsonl` |
+| `--events` | Normalized events, for the evidence pages | next to the alerts file |
+| `--host` | Address to listen on; the dashboard has no login, so keep the loopback address | `127.0.0.1` |
+| `--port` | Port to listen on | `8050` |
+| `--open` / `--no-open` | Open the dashboard in the browser | `--open` |
 
 ### Exit codes
 
@@ -261,7 +369,7 @@ All commands follow the same convention:
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | Runtime or configuration error (missing input, unreadable configuration, processing failure) |
+| `1` | Runtime or configuration error (missing input, unreadable configuration, processing failure, busy port) |
 | `2` | Invalid or missing command-line arguments |
 
 ## Detection content
@@ -331,8 +439,9 @@ the windows; each produces alerts with its own identifier:
 | Random Forest | `AN-RF` | Supervised ML | Classifies windows using a model trained on labelled captures (`argus train`) |
 
 The unsupervised models need a minimum number of windows
-(`analytics.zscore.min_baseline_windows` and `analytics.iforest.min_train_windows` in `argus.toml`, 30 by default). When no separate baseline
-is supplied, they are fitted on the analysed events themselves.
+(`analytics.zscore.min_baseline_windows` and `analytics.iforest.min_train_windows` in
+`argus.toml`, 30 by default). When no separate baseline is supplied, they are fitted on
+the analysed events themselves.
 
 ## Enrichment and deduplication
 
@@ -343,6 +452,8 @@ is supplied, they are fitted on the analysed events themselves.
 
 ## Incident reporting
 
+### HTML report
+
 `argus report` produces a single HTML file intended for analysts and reviewers:
 
 - overview of analysed events and reported alerts;
@@ -351,7 +462,24 @@ is supplied, they are fitted on the analysed events themselves.
 - one evidence card per alert with the contributing raw log lines, shown as escaped text.
 
 The report contains no JavaScript and loads no external resources, so it can be archived,
-attached to a ticket or opened on an offline workstation.
+attached to a ticket or opened on an offline workstation. `argus report --open` serves it
+on the loopback address only.
+
+### Alerts dashboard
+
+`argus dashboard` is an optional, read-only web console over `alerts.enriched.jsonl`:
+severity and detection-type counts, alerts over time, top sources, MITRE ATT&CK coverage,
+an alert table with filters, search and sortable columns, and one page per alert with its
+evidence. A JSON API (`/api/alerts`) exposes the same data. The pages contain no scripts
+and are served with a strict Content-Security-Policy; the server listens on `127.0.0.1`
+by default and warns when another address is chosen, as it has no login.
+
+### OCSF export
+
+`argus export` converts events and alerts to the
+[Open Cybersecurity Schema Framework](https://schema.ocsf.io/) 1.10.0, one record per
+line, so the results can be loaded into another SIEM or data lake. Every written record is
+validated; the command fails if any record is invalid.
 
 ## Configuration
 
@@ -363,6 +491,8 @@ Detection thresholds stay in the YAML rules.
 | `ingestion.source_timezone` | Timezone for log timestamps that carry none (e.g. `UTC`, `Africa/Tunis`) |
 | `ingestion.rejected_path` | Journal of rejected log records (JSONL) |
 | `analytics.zscore.min_baseline_windows`, `analytics.iforest.min_train_windows` | Minimum feature windows required by the anomaly models (default 30) |
+| `analytics.random_forest.model_dir` | Directory of the trained Random Forest models |
+| `analytics.random_forest.train_fraction` | Share of the labelled windows used for training; the rest is held out for testing |
 
 A missing configuration file falls back to the defaults; an invalid or unreadable file is
 reported as a configuration error (exit code 1).
@@ -371,27 +501,30 @@ reported as a configuration error (exit code 1).
 
 | File | Producer | Consumers | Content |
 |---|---|---|---|
-| `events.jsonl` | `detect` | `analyze`, `report` | One ECS-normalized event per line |
+| `events.jsonl` | `detect` | `train`, `analyze`, `report`, `export`, `dashboard` | One ECS-normalized event per line |
 | `alerts.jsonl` | `detect` | `analyze` | Rule alerts with contributing event IDs |
 | `rejected.jsonl` | `detect` | analyst | Rejected lines with file, line number and reason |
-| `alerts.enriched.jsonl` | `analyze` | `report` | Rule and anomaly alerts, deduplicated and enriched |
+| `rf_auth`, `rf_web` models and metadata | `train` | `analyze` | Random Forest per log source, with SHA-256 digest |
+| `alerts.enriched.jsonl` | `analyze` | `report`, `export`, `dashboard` | Rule and anomaly alerts, deduplicated and enriched |
 | `report.html` | `report` | analyst | Standalone incident report |
+| `alerts.ocsf.jsonl`, `events.ocsf.jsonl` | `export` | other security tools | OCSF 1.10.0 records |
 
 Output files are replaced on success. The two outputs of `detect` are written separately,
 not as one atomic transaction.
 
 ## Validation
 
-Argus is validated at four levels.
+Argus is validated at five levels.
 
 | Level | Scope | Location |
 |---|---|---|
-| Unit tests | Parsers, schema, rule engine and loader, models, deduplication, GeoIP, report rendering, CLI | `tests/unit/` |
+| Unit tests | Parsers, schema, rule engine and loader, models, deduplication, GeoIP, report, dashboard, OCSF export, CLI | `tests/unit/` |
 | Integration tests | Rule pipeline, web pipeline, mixed inputs, each CLI command as a real process | `tests/integration/` |
 | End-to-end test | Full `detect` → `analyze` → `report` chain on seeded sample logs, replay from files | `tests/integration/test_end_to_end_demo.py` |
-| Lab captures | Existing Ubuntu lab logs (SSH, Apache, syslog) | not committed |
+| Controlled lab captures | Normal-only baseline, Hydra SSH brute force and Nikto web scan with ground truth | `lab/`, captures not committed |
+| Detection quality evaluation | Precision, recall and F1 per detector on the lab captures | `lab/eval.py` |
 
-Current suite: **1,385 tests**, **98.76% coverage** (CI gate: 70%).
+Current suite: **1,925 tests**, **99.21% coverage** (CI gate: 70%).
 
 ### Synthetic web scenarios
 
@@ -410,13 +543,34 @@ Processed through `argus detect` and `argus analyze` with the full eight-rule ru
 Normal traffic raised no alert, and every merged alert kept its contributing event
 references.
 
-### Ubuntu lab captures
+### Controlled lab evaluation
 
-Existing lab captures (timezone `Africa/Tunis`) produced 237 normalized events
-(3 `system.auth`, 28 `apache.access`, 206 `syslog`). Two SL-WEB-004 alerts were raised
-for requests to `/admin` and `/backup` (both HTTP 404) and were merged by `analyze` into
-one alert (score 70, two evidence events). This confirms real-log compatibility; it does
-not establish that an attack took place.
+Three captures were recorded in an isolated lab, with the attacker at `192.168.33.130`
+and the attack periods recorded in `lab/ground_truth/labels.csv`:
+
+| Capture | Content | Log lines |
+|---|---|---|
+| Baseline | Normal activity only | 369 auth, 956 access |
+| Hydra | SSH brute force | 37 auth |
+| Nikto | Web vulnerability scan | 4,360 access |
+
+With the eight rules, `detect` raised 466 rule alerts on the combined captures and none
+on the baseline alone. `analyze` added 10 anomaly alerts and merged 463 duplicates into
+13 final alerts (critical 2, high 5, medium 6). Window-level results against the ground
+truth:
+
+| Detector | Precision | Recall | F1 |
+|---|---:|---:|---:|
+| YAML rules | 1.000 | 1.000 | 1.000 |
+| Z-score | 0.750 | 1.000 | 0.857 |
+| Isolation Forest | 1.000 | 0.667 | 0.800 |
+| Random Forest | 1.000 | 0.667 | 0.800 |
+
+The Random Forest is trained on synthetic attacks and part of the real baseline, and
+evaluated on real data only. The lab contains few attack windows, so these figures show
+that the detectors work on real traffic; they are not a general accuracy claim. The
+complete method and results are described in the project report and in
+[docs/final_demo.md](docs/final_demo.md).
 
 ### Running the tests
 
@@ -439,7 +593,9 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 - URL indicators use substring matching, without URL decoding or path-boundary matching.
 - Sensitive-path requests may be legitimate administration or authorized testing.
 - Without a separate baseline, the unsupervised models may flag a few normal windows.
+- The lab evaluation covers two attack tools and a small number of attack windows.
 - Risk scores and thresholds are initial engineering defaults, not tuned values.
+- The dashboard has no authentication and is meant for local use only.
 - Alerts indicate suspicious behaviour, not proof of a successful compromise.
 
 ## Security and responsible use
@@ -450,8 +606,9 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
   documentation (RFC 5737) or private lab networks. Real captures and generated outputs
   are never committed.
 - Every pull request is scanned with Bandit and pip-audit before it can be merged.
-- Report rendering escapes all log content, so hostile input in log lines is displayed as
-  text and never executed.
+- Report and dashboard rendering escape all log content, so hostile input in log lines is
+  displayed as text and never executed.
+- `argus report --open` and `argus dashboard` listen on `127.0.0.1` by default.
 - To report a vulnerability in Argus, contact the maintainers privately through GitHub
   rather than opening a public issue.
 
@@ -464,9 +621,12 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 - [x] HTML incident report and `argus report`
 - [x] End-to-end demonstration and replay from files
 - [x] CI static analysis, security scanning and dependency advisory gates
-- [ ] Controlled Hydra and Nikto lab captures with ground truth
-- [ ] Random Forest training and evaluation on labelled captures
-- [ ] Detection quality metrics (precision, recall, false-positive rate)
+- [x] Controlled Hydra and Nikto lab captures with ground truth
+- [x] Random Forest training and evaluation on labelled captures
+- [x] Detection quality metrics (precision, recall, F1)
+- [x] Interactive alerts dashboard
+- [x] OCSF export
+- [x] Installable `argus` command with `report --open` and `dashboard`
 - [ ] Agreed performance target on the full lab dataset
 
 ## Development
@@ -548,15 +708,16 @@ src/argus/
   ingestion/     log parsers and router
   detection/     YAML rule loader and engine
   analytics/     features, Z-score, Isolation Forest, Random Forest, dedup, GeoIP
-  export/        JSONL exporters and loaders
-  reporting/     HTML incident report
+  export/        JSONL and OCSF exporters and loaders
+  reporting/     HTML incident report, alerts dashboard, local report server
+  lab/           capture, Nikto and evaluation helpers
   cli/           argus command line
 rules/
   auth/          authentication rules
   web/           web rules
-lab/             attack lab scripts and ground truth
+lab/             attack lab scripts, evaluation and ground truth
   sample/        seeded sample log generator
-scripts/         end-to-end demonstration
+scripts/         end-to-end and final demonstrations
 docs/            project documentation
 tests/
   fixtures/      synthetic log fixtures
@@ -568,8 +729,8 @@ tests/
 
 | | Responsibilities |
 |---|---|
-| **Rami Boubakri** ([@Rami-Boubakri](https://github.com/Rami-Boubakri)) | Analytics, anomaly detection, enrichment, reporting |
-| **Rayen Haouas** ([@RayenHaouas](https://github.com/RayenHaouas)) | Ingestion, detection rules |
+| **Rami Boubakri** ([@Rami-Boubakri](https://github.com/Rami-Boubakri)) | Analytics, anomaly detection, enrichment, reporting, evaluation |
+| **Rayen Haouas** ([@RayenHaouas](https://github.com/RayenHaouas)) | Ingestion, detection rules and engine |
 
 Developed as an engineering project in Security of Computer Systems and Networks at
 TEK-UP University of Digital Sciences, Tunisia.
@@ -582,4 +743,5 @@ Released under the [MIT License](LICENSE). Copyright (c) 2026 Pl4gueZ.
 
 - [Elastic Common Schema](https://www.elastic.co/guide/en/ecs/current/index.html)
 - [MITRE ATT&CK](https://attack.mitre.org/)
+- [Open Cybersecurity Schema Framework](https://schema.ocsf.io/)
 - [RFC 5737: IPv4 Address Blocks Reserved for Documentation](https://www.rfc-editor.org/rfc/rfc5737)
