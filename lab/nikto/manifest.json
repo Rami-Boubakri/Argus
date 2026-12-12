@@ -1,0 +1,104 @@
+{
+  "capture_id": "nikto-20261212T174807Z",
+  "command": "nikto -h http://192.168.33.131/ -nossl -Tuning 123b -maxtime 600s -nointeractive -ask no -Format txt -output nikto_report.txt",
+  "end_utc": "2026-12-12T17:53:56Z",
+  "label": {
+    "attack_type": "web_scan",
+    "end_utc": "2026-12-12T17:53:56Z",
+    "source_ip": "192.168.33.130",
+    "start_utc": "2026-12-12T17:48:07Z",
+    "tool": "nikto"
+  },
+  "result": "PASS",
+  "rule_alerts": {
+    "SL-WEB-001": 2,
+    "SL-WEB-002": 96,
+    "SL-WEB-003": 2,
+    "SL-WEB-004": 364
+  },
+  "scan": {
+    "attacker_requests": 4344,
+    "distinct_urls": 3882,
+    "nikto_requests": 0,
+    "not_found": 4106,
+    "scanner_behaviour": true,
+    "sensitive_hits": 364,
+    "user_agents": 22
+  },
+  "scenario": "nikto",
+  "source_ip": "192.168.33.130",
+  "sources": {
+    "auth": {
+      "attacker_events": 0,
+      "events": 0,
+      "feature_rows": 0,
+      "file": "logs/auth.log",
+      "first_event_utc": null,
+      "last_event_utc": null,
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size_bytes": 0,
+      "source_ips": [],
+      "windows": 0
+    },
+    "web": {
+      "attacker_requests": 4344,
+      "attacker_status_codes": {
+        "200": 139,
+        "400": 85,
+        "403": 4,
+        "404": 4106,
+        "405": 3,
+        "501": 7
+      },
+      "attacker_user_agents": [
+        "() { :; }; echo 93e4r0-cve-2014-6271: true;echo;echo;",
+        "-",
+        "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0",
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.6252.82 Mobile Safari/537.36",
+        "Mozilla/5.0 (Linux; Android 15; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.6286.11 Mobile Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.2; rv:133.0) Gecko/20100101 Firefox/133.0",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_3_1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.6252.12 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_3_1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.6283.10 Safari/537.36 Vivaldi/6.7.3312.4",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.6248.19 Safari/537.36 Edg/141.0.6248.19",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.6280.45 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.6281.32 Safari/537.36 Edg/142.0.6281.32",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.6282.50 Safari/537.36 OPR/104.0.0.0",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.6284.18 Safari/537.36 Brave/1.67.120",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.6285.78 Safari/537.36",
+        "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/141.0.6252.91 Mobile/15E148 Safari/604.1",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/142.0.6281.42 Mobile/15E148 Safari/605.1.15",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+      ],
+      "events": 4344,
+      "feature_rows": 2,
+      "file": "logs/access.log",
+      "first_event_utc": "2026-12-12T17:48:08Z",
+      "last_event_utc": "2026-12-12T17:53:55Z",
+      "lines": 4360,
+      "sha256": "2b792e9ae63f8047b2f29b6cdb31081459e550e0c2c25c717ba48af2563095c0",
+      "size_bytes": 941914,
+      "source_ips": [
+        "192.168.33.130"
+      ],
+      "windows": 2
+    }
+  },
+  "start_utc": "2026-12-12T17:48:07Z",
+  "target": "192.168.33.131",
+  "timezone": "UTC",
+  "tool": "nikto",
+  "tool_version": "2.6.0",
+  "web_alerts": {
+    "SL-WEB-001": 2,
+    "SL-WEB-002": 96,
+    "SL-WEB-003": 2,
+    "SL-WEB-004": 364
+  },
+  "window_minutes": 5
+}

@@ -50,8 +50,9 @@ hashing and source checks of `src/argus/lab/capture.py`.
   through a gateway;
 * `nikto` or `curl` is missing, or the target does not answer HTTP.
 
-Nikto keeps its default user agent (`Mozilla/5.00 (Nikto/2.5.0) ...`) so the scan is visible
-in the logs. The tuning is fixed to `123b` (interesting files, misconfiguration, information
+Nikto keeps its own behaviour (no user agent option is passed). Nikto 2.5 sends
+`Mozilla/5.00 (Nikto/2.5.0) ...`; Nikto 2.6 sends a random browser user agent for every request
+(see "Nikto 2.6" below). The tuning is fixed to `123b` (interesting files, misconfiguration, information
 disclosure, software identification): no injection, no denial of service, the same tests on
 every run. `-maxtime` stops the scan after 600 seconds by default (`--maxtime 60..3600`).
 `--dry-run` runs the local checks and prints the plan without sending anything.
@@ -75,8 +76,10 @@ The preflight HTTP request is sent 3 seconds before `start_utc`, so it is not co
 
 ## A capture is valid when
 
-1. the attacker sent web requests, at least one with the Nikto user agent and at least one
-   answered 404;
+1. the attacker sent web requests, at least one answered 404, and the scan is recognised: at
+   least one request carries the Nikto user agent, **or** the traffic behaves like a scanner
+   (at least 50 distinct URLs, at least 50 answers 404, and 404 is at least half of the
+   attacker requests);
 2. every event lies inside the period (2 minutes of tolerance) and comes from an address of
    `allowed_sources`;
 3. the attacker made no SSH attempt and nobody requested `/baseline-site/` (no mixed scenario);
@@ -85,6 +88,25 @@ The preflight HTTP request is sent 3 seconds before `start_utc`, so it is not co
 
 Exit codes: 0 PASS, 1 the capture is not valid, 2 usage or file error (missing file, wrong
 `labels.csv` header, overlapping label). Nothing is written unless the result is PASS.
+
+## Nikto 2.6
+
+The first real capture was made with Nikto 2.6.0, which differs from 2.5 in two ways:
+
+* **No -port with a full URL.** Nikto 2.6 rejects `-port 80` when `-h` is already a URL such as
+  `http://192.168.33.131/`. `run_nikto.sh` now passes only `-h URL -nossl` (the port comes from
+  the URL), in the dry-run plan and in the real command.
+* **Randomized user agent.** Nikto 2.6 sends a different browser user agent on almost every
+  request, so no request carries "Nikto" and the old check "at least one request with the Nikto
+  user agent" could never pass. The validator now accepts a scan in either of two ways: the
+  Nikto user agent is present (Nikto 2.5, short scans), or the attacker traffic behaves like a
+  scanner: at least 50 distinct URLs, at least 50 answers 404, and 404 at least half of the
+  attacker requests (constants `MIN_SCAN_URLS`, `MIN_SCAN_NOT_FOUND`, `MIN_NOT_FOUND_RATIO`
+  and function `looks_like_scan` in `src/argus/lab/nikto.py`). The report prints which of the two
+  recognised the scan, and the manifest stores `user_agents` and `scanner_behaviour`.
+
+All other checks are unchanged: the period, the allowed sources, no SSH event from the
+attacker, no request to `/baseline-site/`, and at least one rule alert on the web events.
 
 ## Label format
 
@@ -124,6 +146,83 @@ short:
 The copy from Kali to Ubuntu logs an SSH login from `192.168.33.130` on Ubuntu, but it happens
 after `end_utc`, so `collect_logs.sh` leaves it out. Do not open new SSH sessions to Ubuntu
 during the scan: they would be unexpected sources.
+
+## Real laboratory validation
+
+Capture ID: nikto-20261212T174807Z.
+
+| Parameter | Value |
+|---|---|
+| Date | 2026-12-12 |
+| Tool | Nikto 2.6.0, tuning 123b, -nossl |
+| Source | 192.168.33.130 |
+| Target | 192.168.33.131 |
+| Start UTC | 17:48:07 |
+| End UTC | 17:53:56 |
+| Duration | 349 seconds (5 min 49 s, under the 600 s limit) |
+| Raw web log lines | 4360 |
+| Parsed web events | 4344 |
+| Unparsed lines | 16 |
+| Attacker requests | 4344 |
+| Requests with the Nikto user agent | 0 |
+| Distinct user agents | 22 |
+| Answers 404 | 4106 |
+| Distinct URLs | 3882 |
+| Requests to sensitive paths | 364 |
+| Authentication events | 0 |
+| Web feature windows | 2 |
+| Unexpected sources | none |
+| Recognised by | scanner behaviour |
+| Validation | PASS |
+| Integrity verification | OK |
+
+Status codes of the attacker requests: 404 for 4106, 200 for 139, 400 for 85, 501 for 7,
+403 for 4, 405 for 3.
+
+### Ground truth
+
+    192.168.33.130,2026-12-12T17:48:07Z,2026-12-12T17:53:56Z,web_scan,nikto
+
+### Rule detection results
+
+The alerts per rule ID are stored in the manifest (`rule_alerts` for all rules, `web_alerts`
+for the web events). The scan raises web alerts only: no authentication event exists in the
+period.
+
+### CLI replay
+
+The recorded capture was replayed through the standard ARGUS CLI.
+
+* detect: 4344 events exported; 464 rule alerts before merging.
+* analyze: 4344 events loaded; the 464 rule alerts were merged to 4.
+* The 16 unparsed lines are scan requests the web parser rejects: 14 carry escaped quote
+  characters in the URL, and 2 are malformed request lines without protocol (TRACE and TRACK).
+* No anomaly alert was generated: the replay did not use the normal-only baseline, and only two
+  web windows existed, so Z-score and Isolation Forest were skipped (30 windows needed).
+  Random Forest models were not available.
+* GeoIP enrichment was skipped because the optional databases were unavailable.
+
+### Evidence deliverables
+
+* lab/nikto/manifest.json
+* lab/ground_truth/labels.csv
+
+Raw capture files remain excluded from Git and are transferred privately for the final detector
+evaluation.
+
+## Limitations
+
+The real capture holds one scan of two 5-minute web windows and cannot establish detector
+precision, recall or F1-score alone; the combined evaluation with the baseline and the Hydra
+capture is a separate task.
+
+The scanner-behaviour thresholds (50 URLs, 50 answers 404, half of the requests) are chosen for
+the lab scan sizes: a very short scan with a randomized user agent is not recognised and fails
+the check, which is the safe direction.
+
+The anomaly detectors were not exercised by this replay (no baseline, too few windows).
+
+Capture periods must remain separate from the baseline and Hydra activity.
 
 ## Replay (argus detect, argus analyze)
 

@@ -81,7 +81,7 @@ plan() {
 
 if [ "$DRY_RUN" -eq 1 ]; then
     plan
-    echo "Command: nikto -h http://$TARGET/ -port 80 -nossl -Tuning $TUNING -maxtime ${MAXTIME}s" \
+    echo "Command: nikto -h http://$TARGET/ -nossl -Tuning $TUNING -maxtime ${MAXTIME}s" \
         "-nointeractive -ask no -Format txt -output nikto_report.txt"
     echo "Dry run: isolation checks passed, nothing was sent to $TARGET."
     exit 0
@@ -100,7 +100,7 @@ CAPTURE_ID="nikto-$(date -u -d "$START_UTC" +%Y%m%dT%H%M%SZ)"
 CAPTURE_DIR="$OUT_DIR/$CAPTURE_ID"
 mkdir -p "$CAPTURE_DIR"
 # Nikto runs inside the capture folder, so the recorded command holds no home path.
-CMD=(nikto -h "http://$TARGET/" -port 80 -nossl -Tuning "$TUNING" -maxtime "${MAXTIME}s"
+CMD=(nikto -h "http://$TARGET/" -nossl -Tuning "$TUNING" -maxtime "${MAXTIME}s"
     -nointeractive -ask no -Format txt -output nikto_report.txt)
 COMMAND="${CMD[*]}"
 

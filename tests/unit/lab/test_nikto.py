@@ -25,13 +25,15 @@ from argus.lab.nikto import (
     build_label,
     format_attack_report,
     load_attack_meta,
+    looks_like_scan,
     main,
     validate_attack,
     write_attack_manifest,
 )
 from argus.models.schema import Alert, Event
 
-RULES_DIR = Path(__file__).resolve().parents[3] / "rules"
+REPO = Path(__file__).resolve().parents[3]
+RULES_DIR = REPO / "rules"
 START = datetime(2026, 12, 11, 15, 0, 0, tzinfo=UTC)
 END = START + timedelta(minutes=10)
 KALI = "192.168.33.130"
@@ -39,6 +41,12 @@ UBUNTU = "192.168.33.131"
 HOST = "lab-target"
 NIKTO_UA = "Mozilla/5.00 (Nikto/2.5.0) (Evasions:None) (Test:000123)"
 BROWSER = "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0"
+RANDOM_AGENTS = (  # Nikto 2.6 picks a browser user agent at random for every request
+    BROWSER,
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/142.0 Safari/537.36",
+)
 SCAN_PATHS = ("/admin/", "/.env", "/.git/HEAD", "/phpmyadmin/", "/cgi-bin/test.cgi", "/backup/")
 HEADER = ",".join(LABEL_COLUMNS)
 
@@ -53,6 +61,16 @@ def web_line(
 ) -> str:
     stamp = moment.strftime("%d/%b/%Y:%H:%M:%S +0000")
     return f'{ip} - - [{stamp}] "GET {path} HTTP/1.1" {status} 274 "-" "{agent}"'
+
+
+def random_agent_scan(*, start: datetime = START, requests: int = 80) -> list[str]:
+    """A Nikto 2.6 style scan: the same burst, but every request has some browser user agent."""
+    lines = [web_line(start + timedelta(seconds=5), path="/", status=200, agent=BROWSER)]
+    for index in range(requests):
+        moment = start + timedelta(seconds=6 + index)
+        path = SCAN_PATHS[index % len(SCAN_PATHS)] + str(index)
+        lines.append(web_line(moment, path=path, agent=RANDOM_AGENTS[index % len(RANDOM_AGENTS)]))
+    return lines
 
 
 def auth_line(moment: datetime, ip: str = "127.0.0.1", user: str = "rayen") -> str:
@@ -255,6 +273,8 @@ def test_a_clean_scan_passes_with_web_alerts(tmp_path: Path) -> None:
     assert report.not_found == 60
     assert report.sensitive_hits == 60
     assert report.distinct_urls == 61
+    assert report.user_agents == 1
+    assert report.scanner_behaviour
     assert report.web_alerts  # at least one web rule fired; exact counts depend on the rules
     assert set(report.web_alerts) <= set(report.rule_alerts)
     assert report.auth.events == 1
@@ -273,8 +293,79 @@ def test_no_attacker_request_fails(tmp_path: Path) -> None:
 def test_scan_without_nikto_agent_or_404_fails(tmp_path: Path) -> None:
     web = [web_line(START + timedelta(seconds=10), path="/", status=200, agent=BROWSER)]
     report = validate_attack(write_capture(tmp_path, web=web), detector=no_alert)
-    assert any("Nikto user agent" in p for p in report.problems)
+    assert any("not recognised as a scan" in p for p in report.problems)
     assert any("no 404 answer" in p for p in report.problems)
+
+
+def test_randomized_user_agents_pass_on_scanner_behaviour(tmp_path: Path) -> None:
+    """Nikto 2.6: no request names Nikto, the scan is recognised by what it does."""
+    report = check(write_capture(tmp_path, web=random_agent_scan()))
+    assert report.passed, report.problems
+    assert report.nikto_requests == 0
+    assert report.scanner_behaviour
+    assert report.attacker_requests == 81
+    assert report.not_found == 80
+    assert report.distinct_urls == 81
+    assert report.user_agents == len(RANDOM_AGENTS)
+    text = format_attack_report(report)
+    assert "0 with the Nikto user agent" in text
+    assert "Recognised by: scanner behaviour" in text
+    assert build_attack_manifest(report)["scan"]["scanner_behaviour"] is True
+
+
+def test_nikto_agent_alone_is_still_enough(tmp_path: Path) -> None:
+    """A short Nikto 2.5 run (few URLs) is recognised by its user agent."""
+    web = scan_lines(requests=6)
+    report = check(write_capture(tmp_path, web=web))
+    assert not report.scanner_behaviour
+    assert report.nikto_requests == 7
+    assert not [p for p in report.problems if "recognised" in p]
+    assert "Recognised by: Nikto user agent" in format_attack_report(report)
+
+
+def test_few_404_with_browser_agents_is_not_a_scan(tmp_path: Path) -> None:
+    web = [
+        web_line(START + timedelta(seconds=10 + i), path=f"/missing{i}", agent=BROWSER)
+        for i in range(10)
+    ]
+    report = validate_attack(write_capture(tmp_path, web=web), detector=no_alert)
+    assert not report.passed
+    assert not report.scanner_behaviour
+    assert any("not recognised as a scan" in p for p in report.problems)
+    assert "Recognised by: nothing" in format_attack_report(report)
+
+
+def test_many_pages_mostly_found_is_not_a_scan(tmp_path: Path) -> None:
+    pages = [
+        web_line(START + timedelta(seconds=10 + i), path=f"/page{i}", status=200, agent=BROWSER)
+        for i in range(200)
+    ]
+    missing = [
+        web_line(START + timedelta(seconds=300 + i), path=f"/gone{i}", agent=BROWSER)
+        for i in range(60)
+    ]
+    report = validate_attack(write_capture(tmp_path, web=[*pages, *missing]), detector=no_alert)
+    assert report.not_found == 60
+    assert report.distinct_urls == 260
+    assert not report.scanner_behaviour  # 60 of 260 requests: under the 50 % ratio
+    assert any("not recognised as a scan" in p for p in report.problems)
+
+
+@pytest.mark.parametrize(
+    ("requests", "not_found", "distinct_urls", "expected"),
+    [
+        (0, 0, 0, False),
+        (80, 80, 80, True),
+        (50, 50, 50, True),
+        (49, 49, 49, False),  # too few URLs and 404
+        (100, 100, 20, False),  # the same few URLs again and again
+        (200, 60, 200, False),  # 404 under half of the requests
+        (100, 50, 100, True),  # exactly half
+        (100, 49, 100, False),
+    ],
+)
+def test_looks_like_scan(requests: int, not_found: int, distinct_urls: int, expected: bool) -> None:
+    assert looks_like_scan(requests, not_found, distinct_urls) is expected
 
 
 def test_mixed_scenarios_fail(tmp_path: Path) -> None:
@@ -286,6 +377,25 @@ def test_mixed_scenarios_fail(tmp_path: Path) -> None:
     report = check(write_capture(tmp_path, web=web, auth=auth))
     assert any("SSH event(s) from the attacker" in p for p in report.problems)
     assert any("baseline generator" in p for p in report.problems)
+
+
+def test_safety_checks_still_apply_without_the_nikto_agent(tmp_path: Path) -> None:
+    web = [
+        *random_agent_scan(),
+        web_line(START + timedelta(minutes=4), "127.0.0.1", "/baseline-site/", status=200),
+    ]
+    auth = [auth_line(START + timedelta(minutes=2), ip=KALI)]
+    report = check(write_capture(tmp_path, web=web, auth=auth))
+    assert not report.passed
+    assert any("SSH event(s) from the attacker" in p for p in report.problems)
+    assert any("baseline generator" in p for p in report.problems)
+    outside = [*random_agent_scan(), web_line(END + timedelta(minutes=5), path="/late")]
+    report = check(write_capture(tmp_path / "b", web=outside))
+    assert "web: 1 event(s) outside the capture period" in report.problems
+    report = validate_attack(
+        write_capture(tmp_path / "c", web=random_agent_scan()), detector=no_alert
+    )
+    assert any("no web rule alert" in p for p in report.problems)
 
 
 def test_unexpected_source_and_traffic_outside_the_period_fail(tmp_path: Path) -> None:
@@ -330,6 +440,8 @@ def test_format_attack_report(tmp_path: Path) -> None:
     assert "Capture:   nikto-20261211T150000Z (nikto)" in text
     assert f"Attack:    {KALI} -> {UBUNTU} with nikto 2.5.0" in text
     assert "61 requests, 61 with the Nikto user agent, 60 answered 404" in text
+    assert "1 user agents" in text
+    assert "Recognised by: Nikto user agent, scanner behaviour" in text
     assert text.endswith("RESULT: PASS")
     failing = format_attack_report(
         validate_attack(write_capture(tmp_path / "b", web=[]), detector=no_alert)
@@ -389,3 +501,24 @@ def test_main_errors_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     labels.write_text("wrong,header\n", encoding="utf-8")
     assert main([str(folder), "--rules", str(RULES_DIR), "--append-labels", str(labels)]) == 2
     assert "header" in capsys.readouterr().err
+
+
+# --- launcher script ------------------------------------------------------------------------
+def test_run_nikto_script_has_no_port_option() -> None:
+    """Nikto 2.6 refuses -port together with a full URL in -h."""
+    script = (REPO / "lab" / "nikto" / "run_nikto.sh").read_text(encoding="utf-8")
+    code = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
+    assert not [line for line in code if "-port" in line]
+    assert sum('-h "http://$TARGET/"' in line or "-h http://$TARGET/" in line for line in code) == 2
+    assert sum("-nossl" in line for line in code) == 2
+
+
+def test_main_manifest_only_writes_no_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = write_capture(tmp_path)
+    manifest = tmp_path / "manifest.json"
+    monkeypatch.chdir(tmp_path)
+    assert main([str(folder), "--rules", str(RULES_DIR), "--write-manifest", str(manifest)]) == 0
+    assert manifest.is_file()
+    assert not (tmp_path / "lab").exists()
