@@ -11,7 +11,10 @@ The capture folder has the layout of ``argus.lab.capture`` (ARG-59):
 A baseline must be clean; an attack capture must show the attack and nothing else. The check
 parses both logs with the real Argus parsers and passes when:
 
-* the attacker sent web requests, with Nikto's user agent and at least one 404 answer;
+* the attacker sent web requests, at least one 404 answer among them, and the scan is
+  recognised: either a request carries Nikto's user agent, or the traffic itself looks like a
+  scan (many distinct URLs, mostly answered 404). Nikto 2.6 sends a random browser user agent,
+  so the user agent alone cannot be required;
 * every event lies inside the period (2 minutes of tolerance) and comes from an allowed source;
 * the attacker made no SSH attempt and no baseline page was requested (no mixed scenarios);
 * the real rules raise at least one alert on the web events (the counts are only reported).
@@ -65,6 +68,9 @@ __all__ = [
     "ATTACK_TYPE",
     "DEFAULT_LABELS",
     "LAB_NETWORK",
+    "MIN_NOT_FOUND_RATIO",
+    "MIN_SCAN_NOT_FOUND",
+    "MIN_SCAN_URLS",
     "NIKTO_AGENT",
     "SCENARIO",
     "TOOL",
@@ -76,6 +82,7 @@ __all__ = [
     "build_label",
     "format_attack_report",
     "load_attack_meta",
+    "looks_like_scan",
     "main",
     "validate_attack",
     "write_attack_manifest",
@@ -84,7 +91,11 @@ __all__ = [
 SCENARIO = "nikto"
 TOOL = "nikto"
 ATTACK_TYPE = "web_scan"
-NIKTO_AGENT = "nikto"  # Nikto's default user agent holds "(Nikto/2.x.y)"
+NIKTO_AGENT = "nikto"  # Nikto 2.5 sends "(Nikto/2.x.y)"; Nikto 2.6 picks a random browser agent
+# Scanner behaviour, used when the user agent does not name the tool (Nikto 2.6):
+MIN_SCAN_URLS = 50  # distinct URLs requested by the attacker
+MIN_SCAN_NOT_FOUND = 50  # requests answered 404
+MIN_NOT_FOUND_RATIO = 0.5  # share of the attacker requests answered 404
 LAB_NETWORK = ipaddress.ip_network("192.168.33.0/24")  # VMnet1, host-only (lab/README.md)
 BASELINE_PATH = "/baseline-site/"  # pages of the ARG-59 generator: must not mix with a scan
 DEFAULT_LABELS = Path("lab/ground_truth/labels.csv")
@@ -244,6 +255,21 @@ def append_label(path: Path, label: LabelRow) -> bool:
 # ---------------------------------------------------------------------------
 # CHECK
 # ---------------------------------------------------------------------------
+def looks_like_scan(requests: int, not_found: int, distinct_urls: int) -> bool:
+    """True when the traffic of one source behaves like a web scanner, whatever its user agent.
+
+    A scanner asks for many different URLs and most of them do not exist. A person browsing the
+    lab site does not reach MIN_SCAN_URLS distinct URLs with MIN_SCAN_NOT_FOUND answers 404 that
+    make up at least MIN_NOT_FOUND_RATIO of the requests.
+    """
+    return (
+        requests > 0
+        and distinct_urls >= MIN_SCAN_URLS
+        and not_found >= MIN_SCAN_NOT_FOUND
+        and not_found / requests >= MIN_NOT_FOUND_RATIO
+    )
+
+
 @dataclass(frozen=True)
 class AttackReport:
     """The verdict on one Nikto capture."""
@@ -256,6 +282,8 @@ class AttackReport:
     not_found: int
     sensitive_hits: int
     distinct_urls: int
+    user_agents: int
+    scanner_behaviour: bool
     web_alerts: dict[str, int]
     rule_alerts: dict[str, int]
     label: LabelRow
@@ -294,6 +322,8 @@ def validate_attack(
     nikto = sum(1 for e in attacker_web if NIKTO_AGENT in (e.user_agent or "").lower())
     not_found = sum(1 for e in attacker_web if e.http_status_code == 404)
     sensitive = sum(1 for e in attacker_web if _is_sensitive(e.url_original))
+    distinct_urls = len({e.url_original for e in attacker_web})
+    scanner_behaviour = looks_like_scan(len(attacker_web), not_found, distinct_urls)
     baseline_hits = sum(1 for e in web_events if BASELINE_PATH in (e.url_original or ""))
     web_alerts = Counter(alert.rule_id for alert in detector(web_events))
     all_alerts = Counter(alert.rule_id for alert in detector([*auth_events, *web_events]))
@@ -331,8 +361,13 @@ def validate_attack(
             "the target, or the wrong period was collected"
         )
     else:
-        if not nikto:
-            problems.append(f"web: no request of {meta.source_ip} carries the Nikto user agent")
+        if not nikto and not scanner_behaviour:
+            problems.append(
+                f"web: the traffic of {meta.source_ip} is not recognised as a scan: no request "
+                f"carries the Nikto user agent and it lacks scanner behaviour (at least "
+                f"{MIN_SCAN_URLS} distinct URLs and {MIN_SCAN_NOT_FOUND} answers 404, "
+                f"{MIN_NOT_FOUND_RATIO:.0%} of the requests)"
+            )
         if not not_found:
             problems.append(f"web: no 404 answer to {meta.source_ip}: this is not a scan")
     if attacker_auth:
@@ -358,7 +393,9 @@ def validate_attack(
         nikto_requests=nikto,
         not_found=not_found,
         sensitive_hits=sensitive,
-        distinct_urls=len({e.url_original for e in attacker_web}),
+        distinct_urls=distinct_urls,
+        user_agents=len({e.user_agent for e in attacker_web if e.user_agent}),
+        scanner_behaviour=scanner_behaviour,
         web_alerts=dict(sorted(web_alerts.items())),
         rule_alerts=dict(sorted(all_alerts.items())),
         label=build_label(meta, [*attacker_web, *attacker_auth]),
@@ -393,6 +430,8 @@ def build_attack_manifest(report: AttackReport) -> dict[str, Any]:
             "not_found": report.not_found,
             "sensitive_hits": report.sensitive_hits,
             "distinct_urls": report.distinct_urls,
+            "user_agents": report.user_agents,
+            "scanner_behaviour": report.scanner_behaviour,
         },
         "web_alerts": dict(report.web_alerts),
         "rule_alerts": dict(report.rule_alerts),
@@ -428,8 +467,17 @@ def format_attack_report(report: AttackReport) -> str:
     lines.append(
         f"Scan:      {report.attacker_requests} requests, {report.nikto_requests} with the "
         f"Nikto user agent, {report.not_found} answered 404, {report.sensitive_hits} to "
-        f"sensitive paths, {report.distinct_urls} distinct URLs"
+        f"sensitive paths, {report.distinct_urls} distinct URLs, {report.user_agents} user agents"
     )
+    recognised = [
+        name
+        for name, found in (
+            ("Nikto user agent", report.nikto_requests > 0),
+            ("scanner behaviour", report.scanner_behaviour),
+        )
+        if found
+    ]
+    lines.append("Recognised by: " + (", ".join(recognised) or "nothing"))
     lines.append(f"Web rule alerts: {sum(report.web_alerts.values())} {report.web_alerts}")
     lines.append(f"All rule alerts: {sum(report.rule_alerts.values())} {report.rule_alerts}")
     lines.append("Label:     " + ",".join(report.label.as_csv()))
