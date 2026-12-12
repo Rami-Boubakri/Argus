@@ -59,6 +59,7 @@ from argus.analytics.labeling import (
 )
 from argus.analytics.pipeline import SOURCES, DataSource, build_windows, window_length
 from argus.config import ArgusConfig, load_config
+from argus.detection.rule_loader import load_rules
 from argus.export.jsonl import read_alerts, read_events
 from argus.models.schema import Alert, DetectionType, Event
 
@@ -94,6 +95,7 @@ RANDOM_FOREST = "Random Forest"
 DETECTORS = (RULES, ZSCORE, IFOREST, RANDOM_FOREST)  # the order of the output rows
 
 DEFAULT_LABELS = Path("lab/ground_truth/labels.csv")
+DEFAULT_RULES = Path("rules")
 _KEY = ["source_ip", "window_start"]
 _CSV_COLUMNS = (
     "detector",
@@ -486,6 +488,7 @@ class EvaluationReport:
     labels: tuple[LabelHits, ...]
     baseline: str
     notes: tuple[str, ...] = ()
+    rule_scores: tuple[DetectorScore, ...] = ()
 
     def score(self, detector: str) -> DetectorScore:
         """The row of one detector (``KeyError`` for an unknown name)."""
@@ -563,6 +566,50 @@ def _label_hits(parts: Sequence[_Source], labels: pd.DataFrame, window: str) -> 
     return hits
 
 
+def _score_individual_rules(
+    parts: Sequence[_Source],
+    alerts: Sequence[Alert],
+    y_true: np.ndarray,
+    window: str,
+    rules_dir: Path,
+) -> tuple[DetectorScore, ...]:
+    """Score every configured rule on the shared held-out windows (FR-EVAL-03)."""
+    rules = load_rules(rules_dir)
+    if not rules:
+        raise ValueError(f"No valid detection rules in {rules_dir}")
+
+    datasets = {source.name: source.dataset for source in SOURCES}
+    rows: list[DetectorScore] = []
+
+    for rule in sorted(rules, key=lambda item: item["id"]):
+        rule_id = str(rule["id"])
+        selected = [
+            alert
+            for alert in alerts
+            if alert.rule_id == rule_id and alert.detection_type is DetectionType.RULE
+        ]
+        y_pred = np.concatenate(
+            [
+                flag_rule_windows(
+                    part.test,
+                    selected,
+                    datasets[part.period.source],
+                    window,
+                )
+                for part in parts
+            ]
+        )
+        rows.append(
+            score_detector(
+                rule_id,
+                y_true,
+                y_pred,
+                note=str(rule["name"]),
+            )
+        )
+    return tuple(rows)
+
+
 def evaluate(
     events: Sequence[Event],
     rule_alerts: Sequence[Alert],
@@ -571,6 +618,7 @@ def evaluate(
     *,
     model_dir: str | Path | None = None,
     baseline_events: Sequence[Event] | None = None,
+    rules_dir: Path = DEFAULT_RULES,
 ) -> EvaluationReport:
     """Score the four detectors on the held-out test windows of ``events`` (FR-EVAL-01..06).
 
@@ -655,6 +703,7 @@ def evaluate(
             else "normal windows of the training period"
         ),
         notes=tuple(notes),
+        rule_scores=_score_individual_rules(parts, rule_alerts, y_true, window, rules_dir),
     )
 
 
@@ -695,6 +744,17 @@ def format_report(report: EvaluationReport) -> str:
         if row.note:
             lines.append(f"  {row.detector}: {row.note}")
     lines.append("")
+    lines.append("Per-rule evaluation (FR-EVAL-03):")
+    lines.append("All rules use the same held-out attack and normal windows.")
+    lines.extend([header, "-" * len(header)])
+    for row in report.rule_scores:
+        lines.append(
+            f"{row.detector:<18} {_metric(row.precision):>9} {_metric(row.recall):>7} "
+            f"{_metric(row.f1):>7} {row.tp:>5} {row.fp:>5} {row.fn:>5} {row.tn:>6} "
+            f"{row.support:>7} {row.windows:>8}"
+        )
+        lines.append(f"  {row.detector}: {row.note}")
+    lines.append("")
     lines.append("Labelled attacks (flagged test windows per detector):")
     if not report.labels:
         lines.append("  no usable label")
@@ -723,6 +783,7 @@ def report_to_dict(report: EvaluationReport) -> dict[str, Any]:
         },
         "unsupervised_training": report.baseline,
         "detectors": [row.to_dict() for row in report.scores],
+        "rules": [row.to_dict() for row in report.rule_scores],
         "labels": [hit.to_dict() for hit in report.labels],
         "notes": list(report.notes),
     }
@@ -758,6 +819,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--labels", type=Path, default=DEFAULT_LABELS)
     parser.add_argument(
+        "--rules",
+        type=Path,
+        default=DEFAULT_RULES,
+        help="YAML rules directory for per-rule evaluation",
+    )
+    parser.add_argument(
         "--baseline", type=Path, help="normal-only events to fit Z-score and Isolation Forest"
     )
     parser.add_argument(
@@ -786,6 +853,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             config,
             model_dir=args.model_dir,
             baseline_events=baseline,
+            rules_dir=args.rules,
         )
         print(format_report(report))
         if args.output is not None:
