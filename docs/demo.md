@@ -139,3 +139,9 @@ agreed; these numbers are the first data point for it.
 each step: the exit codes, the number of events, the rejected lines, SL-AUTH-001 and the web
 rule alert, the Z-score and Isolation Forest alerts of both attackers, the content of the
 report, the recorded times, and the same result in a later session.
+
+## Final demonstration
+
+The demonstration for the supervising professor, on the laboratory captures with the
+evaluation, a rehearsal plan and the hand-in checklist, is in `docs/final_demo.md`. Its script
+is `scripts/final_demo.sh`.
