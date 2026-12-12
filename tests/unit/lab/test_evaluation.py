@@ -24,6 +24,7 @@ from argus.analytics import random_forest
 from argus.analytics.labeling import LABEL_COLUMNS, is_attack
 from argus.analytics.training import train_from_events
 from argus.config import ArgusConfig, RandomForestConfig
+from argus.detection.rule_loader import load_rules
 from argus.export.jsonl import write_alerts, write_events
 from argus.lab.capture import make_rule_detector
 from argus.lab.evaluation import (
@@ -613,3 +614,158 @@ def test_main_with_a_missing_file_returns_2(
 def test_flags_are_integers_for_scikit_learn() -> None:
     row = score_detector(IFOREST, np.array([1, 0]), np.array([True, False]))
     assert row.tp == 1 and row.tn == 1
+
+
+# ---------------------------------------------------------------------------
+# PER-RULE EVALUATION (ARG-63, FR-EVAL-03, AT-14)
+# ---------------------------------------------------------------------------
+def test_per_rule_all_configured_rules(
+    lab: tuple[list[Event], list[Alert], Path],
+) -> None:
+    report = run(lab, rules_dir=RULES_DIR)
+    expected = sorted(rule["id"] for rule in load_rules(RULES_DIR))
+
+    assert len(expected) == 8
+    assert [row.detector for row in report.rule_scores] == expected
+    assert all(row.available for row in report.rule_scores)
+
+
+def test_per_rule_silent_rules(
+    lab: tuple[list[Event], list[Alert], Path],
+) -> None:
+    events, _, model_dir = lab
+    report = evaluate(
+        events,
+        [],
+        lab_labels(),
+        small_config(model_dir),
+        rules_dir=RULES_DIR,
+    )
+
+    assert len(report.rule_scores) == 8
+    for row in report.rule_scores:
+        assert row.precision == 0.0
+        assert row.recall == 0.0
+        assert row.f1 == 0.0
+        assert row.tp == row.fp == 0
+        assert row.fn == row.support == 4
+        assert row.tn == row.windows - row.support
+
+
+def test_per_rule_shared_test_windows(
+    lab: tuple[list[Event], list[Alert], Path],
+) -> None:
+    report = run(lab, rules_dir=RULES_DIR)
+    overall = report.score(RULES)
+
+    for row in report.rule_scores:
+        assert row.windows == overall.windows
+        assert row.support == overall.support
+        assert row.tp + row.fn == row.support
+        assert row.tp + row.fp + row.fn + row.tn == row.windows
+
+
+def test_per_rule_individual_metrics(
+    lab: tuple[list[Event], list[Alert], Path],
+) -> None:
+    report = run(lab, rules_dir=RULES_DIR)
+    rows = {row.detector: row for row in report.rule_scores}
+    brute = rows["SL-AUTH-001"]
+
+    assert brute.tp == 1
+    assert brute.fp == 0
+    assert brute.fn == 3
+    assert brute.precision == 1.0
+    assert brute.recall == pytest.approx(0.25)
+    assert brute.f1 == pytest.approx(0.4)
+
+
+def test_per_rule_alert_isolation(
+    lab: tuple[list[Event], list[Alert], Path],
+) -> None:
+    events, alerts, model_dir = lab
+    selected = [alert for alert in alerts if alert.rule_id == "SL-AUTH-001"]
+    report = evaluate(
+        events,
+        selected,
+        lab_labels(),
+        small_config(model_dir),
+        rules_dir=RULES_DIR,
+    )
+
+    for row in report.rule_scores:
+        if row.detector == "SL-AUTH-001":
+            assert row.tp == 1
+        else:
+            assert row.tp == row.fp == 0
+
+
+def test_per_rule_custom_directory(
+    lab: tuple[list[Event], list[Alert], Path],
+    tmp_path: Path,
+) -> None:
+    rule = RULES_DIR / "auth" / "ssh_bruteforce.yml"
+    (tmp_path / rule.name).write_bytes(rule.read_bytes())
+
+    report = run(lab, rules_dir=tmp_path)
+
+    assert len(report.rule_scores) == 1
+    assert report.rule_scores[0].detector == "SL-AUTH-001"
+
+
+def test_per_rule_empty_directory(
+    lab: tuple[list[Event], list[Alert], Path],
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="No valid detection rules"):
+        run(lab, rules_dir=tmp_path)
+
+
+def test_per_rule_missing_directory(
+    lab: tuple[list[Event], list[Alert], Path],
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(NotADirectoryError):
+        run(lab, rules_dir=tmp_path / "missing")
+
+
+def test_per_rule_report_outputs(
+    lab: tuple[list[Event], list[Alert], Path],
+) -> None:
+    report = run(lab, rules_dir=RULES_DIR)
+    text = format_report(report)
+    data = report_to_dict(report)
+
+    assert "Per-rule evaluation (FR-EVAL-03)" in text
+    assert len(data["rules"]) == 8
+    assert len(data["detectors"]) == 4
+
+    for row in report.rule_scores:
+        assert row.detector in text
+        assert row.to_dict() in data["rules"]
+
+
+def test_per_rule_cli_output(
+    cli_files: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    output = tmp_path / "evaluation.json"
+
+    assert (
+        main(
+            [
+                *cli_files,
+                "--rules",
+                str(RULES_DIR),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+
+    assert "Per-rule evaluation" in capsys.readouterr().out
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert len(data["rules"]) == 8
+    assert len(data["detectors"]) == 4

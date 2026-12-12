@@ -799,12 +799,15 @@ Run `argus detect` and `argus train` on the same labelled
 dataset before evaluation. Use the original rule alerts
 from detect, not the enriched alerts from analyze.
 
-The input events, labels and trained models must exist.
+The input events, labels and original rule alerts must exist.
+At least one usable held-out test period must be recorded
+in the Random Forest metadata. A missing or rejected model
+is reported as unavailable when no valid model can run.
 
 Example:
 
 ```bash
-uv run --locked python lab/eval.py --events data/events.jsonl --alerts data/alerts.jsonl --labels lab/ground_truth/labels.csv --model-dir models --config argus.toml --output reports/evaluation.json
+uv run --locked python lab/eval.py --events data/events.jsonl --alerts data/alerts.jsonl --labels lab/ground_truth/labels.csv --model-dir models --rules rules --config argus.toml --output reports/evaluation.json
 ```
 
 | Option | Purpose | Default |
@@ -812,6 +815,7 @@ uv run --locked python lab/eval.py --events data/events.jsonl --alerts data/aler
 | `--events` | Normalized ECS events | `data/events.jsonl` |
 | `--alerts` | Original rule alerts | `data/alerts.jsonl` |
 | `--labels` | Ground-truth labels | `lab/ground_truth/labels.csv` |
+| `--rules` | YAML rules directory used during detection | `rules` |
 | `--baseline` | Normal-only events | Optional |
 | `--model-dir` | Random Forest model directory | From configuration |
 | `--config` | Configuration file | `argus.toml` |
@@ -843,7 +847,8 @@ Keep the window configuration consistent with training.
 ### 12.7. Understanding evaluation results
 
 The terminal displays the held-out periods, training
-baseline, detector metrics and labelled attack hits.
+baseline, detector metrics, individual rule metrics
+and labelled attack hits.
 
 Each detector row includes precision, recall, F1,
 TP, FP, FN, TN, attack support and scored windows.
@@ -862,11 +867,54 @@ with an explanatory note.
 The false-positive rate can be derived from FP and TN.
 It is not a separate field in the detector table.
 
+#### Per-rule evaluation (ARG-63)
+
+Specification references: FR-EVAL-03, FR-EVAL-04,
+FR-EVAL-06 and AT-14.
+
+The evaluation includes one row for every valid YAML rule
+loaded from the rules directory, including rules that
+generated no alerts.
+
+Each rule is identified by its rule ID and name.
+Its precision, recall, F1, TP, FP, FN, TN, attack support
+and scored windows are reported separately.
+
+The evaluation reuses the same held-out windows, ground
+truth and source-IP/time-overlap matching as the overall
+detector comparison.
+
+Only rule alerts with the corresponding rule ID contribute
+to that rule's predictions. Anomaly alerts are excluded.
+
+Individual recall uses all labelled attack windows in the
+held-out period, not only attacks of the rule's specialty.
+Consequently, a specialized rule can have low overall
+recall without being ineffective against its intended attack.
+
+A silent rule receives zero precision and recall under
+the existing zero-division convention. This does not
+necessarily indicate a defective rule: its intended attack
+may not be represented in the test dataset.
+
+Use the same rules directory and rule versions as the
+original detect command. A missing directory or a directory
+without valid rules produces an evaluation error.
+
+Synthetic evaluation validates implementation behavior,
+not real-world detection performance.
+
 ### 12.8. Exporting evaluation results
 
 Use `--output reports/evaluation.json` to save the full
-evaluation report, including detector metrics, test periods,
-training information, labelled attack hits and notes.
+evaluation report, including detector metrics, individual
+rule metrics, test periods, training information,
+labelled attack hits and notes.
+
+The JSON `detectors` array retains the four overall
+detector rows. The `rules` array contains individual
+rule scores, with the rule ID in `detector` and its
+name in `note`.
 
 Use `--output reports/evaluation.csv` to save only the
 detector comparison table.
