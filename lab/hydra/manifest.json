@@ -1,0 +1,54 @@
+{
+  "capture_id": "hydra-20261212T164138Z",
+  "end_utc": "2026-12-12T16:41:47Z",
+  "label": {
+    "attack_type": "brute_force",
+    "end_utc": "2026-12-12T16:41:47Z",
+    "source_ip": "192.168.33.130",
+    "start_utc": "2026-12-12T16:41:38Z",
+    "tool": "hydra"
+  },
+  "result": "PASS",
+  "rule_alerts": {
+    "SL-AUTH-001": 1,
+    "SL-AUTH-003": 1
+  },
+  "scenario": "hydra",
+  "source_ip": "192.168.33.130",
+  "sources": {
+    "auth": {
+      "events": 16,
+      "failures": 15,
+      "feature_rows": 1,
+      "file": "logs/auth.log",
+      "first_event_utc": "2026-12-12T16:41:40Z",
+      "last_event_utc": "2026-12-12T16:41:47Z",
+      "lines": 37,
+      "sha256": "441329166e13be475ab604ed754db8cf83f6e4b41eb98969b91f7092f840dceb",
+      "size_bytes": 4410,
+      "source_ips": [
+        "192.168.33.130"
+      ],
+      "successes": 1,
+      "windows": 1
+    },
+    "web": {
+      "events": 0,
+      "feature_rows": 0,
+      "file": "logs/access.log",
+      "first_event_utc": null,
+      "last_event_utc": null,
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size_bytes": 0,
+      "source_ips": [],
+      "windows": 0
+    }
+  },
+  "start_utc": "2026-12-12T16:41:38Z",
+  "target": "192.168.33.131",
+  "timezone": "Etc/UTC",
+  "tool": "hydra",
+  "tool_version": "9.7",
+  "window_minutes": 5
+}
