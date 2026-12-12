@@ -1,5 +1,8 @@
 """Command-line interface for ARGUS."""
 
+import importlib
+import threading
+import webbrowser
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -25,6 +28,19 @@ from argus.export.ocsf import (
 )
 from argus.ingestion.router import parse_directory
 from argus.reporting.html_report import read_report_alerts, write_report
+from argus.reporting.serve import (
+    LOCAL_HOST,
+    REPORT_PORT,
+    make_report_server,
+    report_url,
+    serve_until_interrupted,
+)
+
+DASHBOARD_PORT = 8050
+DASHBOARD_INSTALL_HINT = (
+    "The dashboard needs Flask. Install Argus with the dashboard extra: "
+    'uv tool install --editable ".[dashboard]" (or pip install ".[dashboard]").'
+)
 
 app = typer.Typer(
     name="argus",
@@ -370,6 +386,25 @@ def report(
             help="Output path for the self-contained HTML report.",
         ),
     ] = Path("reports/report.html"),
+    open_report: Annotated[
+        bool,
+        typer.Option(
+            "--open",
+            help=(
+                "Serve the report on http://127.0.0.1 and open it in the default browser "
+                "until Ctrl+C."
+            ),
+        ),
+    ] = False,
+    port: Annotated[
+        int,
+        typer.Option(
+            "--port",
+            min=0,
+            max=65535,
+            help="Port used by --open (0 picks a free port).",
+        ),
+    ] = REPORT_PORT,
 ) -> None:
     """Render the events and the enriched alerts into a self-contained HTML report."""
     load_cli_config()
@@ -392,6 +427,19 @@ def report(
     typer.echo(f"By severity: {by_severity}")
     typer.echo(f"By detection type: {by_type}")
     typer.echo(f"Report output: {output}")
+
+    if not open_report:
+        return
+
+    try:
+        server = make_report_server(output, port)
+    except OSError as exc:
+        runtime_error(f"Cannot serve the report on port {port}: {exc}")
+
+    url = report_url(server, output)
+    typer.echo(f"Report served at {url} (Ctrl+C to stop)")
+    webbrowser.open(url)
+    serve_until_interrupted(server)
 
 
 @app.command()
@@ -456,6 +504,65 @@ def export(
     typer.echo(f"Alerts exported: {alert_count}")
     typer.echo(f"Events output: {events_output}")
     typer.echo(f"Alerts output: {alerts_output}")
+
+
+@app.command()
+def dashboard(
+    alerts: Annotated[
+        Path,
+        typer.Option(
+            "--alerts",
+            help="Enriched alerts written by argus analyze.",
+        ),
+    ] = Path("data/alerts.enriched.jsonl"),
+    events: Annotated[
+        Path | None,
+        typer.Option(
+            "--events",
+            help="Normalized events written by argus detect. Default: next to the alerts file.",
+        ),
+    ] = None,
+    host: Annotated[
+        str,
+        typer.Option(
+            "--host",
+            help="Address to listen on. The dashboard has no login: keep 127.0.0.1.",
+        ),
+    ] = LOCAL_HOST,
+    port: Annotated[
+        int,
+        typer.Option(
+            "--port",
+            min=1,
+            max=65535,
+            help="Port to listen on.",
+        ),
+    ] = DASHBOARD_PORT,
+    open_browser: Annotated[
+        bool,
+        typer.Option(
+            "--open/--no-open",
+            help="Open the dashboard in the default browser.",
+        ),
+    ] = True,
+) -> None:
+    """Explore the enriched alerts in the local web dashboard until Ctrl+C."""
+    if not alerts.is_file():
+        runtime_error(f"Alerts file does not exist: {alerts}")
+
+    try:
+        web = importlib.import_module("argus.reporting.dashboard")
+    except ImportError:
+        runtime_error(DASHBOARD_INSTALL_HINT)
+
+    argv = ["--alerts", str(alerts), "--host", host, "--port", str(port)]
+    if events is not None:
+        argv += ["--events", str(events)]
+
+    if open_browser:
+        threading.Timer(1.0, webbrowser.open, args=(f"http://{host}:{port}/",)).start()
+
+    raise typer.Exit(web.main(argv))
 
 
 if __name__ == "__main__":
