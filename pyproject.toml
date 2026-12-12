@@ -1,6 +1,6 @@
 [project]
 name = "argus"
-version = "0.1.0"
+version = "1.0.0"
 description = "Lightweight Python SIEM and intrusion detection system with MITRE ATT&CK-mapped rules and ML anomaly detection."
 readme = "README.md"
 authors = [
