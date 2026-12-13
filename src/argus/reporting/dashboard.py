@@ -272,7 +272,11 @@ def parse_query(args: Mapping[str, str]) -> DashboardQuery:
 
 
 def _haystack(alert: Alert) -> str:
-    """All the text the free-text search looks into: the alert, its context and its events."""
+    """All the text the free-text search looks into: the alert, its context and its events.
+
+    The explanation sentences of an anomaly alert (ARG-72) are searched too, so a search
+    for "failed_count" finds the alerts that this feature drove.
+    """
     mitre = alert.mitre
     parts = [
         alert.rule_id,
@@ -288,6 +292,7 @@ def _haystack(alert: Alert) -> str:
     ]
     if mitre is not None:
         parts += [mitre.tactic_id, mitre.tactic_name, mitre.technique_id, mitre.technique_name]
+    parts += [item.summary for item in alert.explanation]
     for event in alert.events:
         parts += [event.original, event.user_name or "", event.dataset, event.action]
     return "\n".join(parts).casefold()

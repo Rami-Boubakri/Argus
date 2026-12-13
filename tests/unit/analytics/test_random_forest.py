@@ -971,7 +971,7 @@ def test_detect_flags_only_the_attack_windows(auth_model: RandomForestModel) -> 
 
     hits = rf.detect(test, auth_model)
 
-    assert list(hits.columns) == [*DETECT_KEYS, *AUTH_FEATURES]
+    assert list(hits.columns) == [*DETECT_KEYS, *AUTH_FEATURES, "explanation"]
     assert set(hits["source_ip"]) == {BRUTE_IP}
     attack_starts = set(test.loc[test["label"] == 1, "window_start"])
     assert set(hits["window_start"]) == attack_starts

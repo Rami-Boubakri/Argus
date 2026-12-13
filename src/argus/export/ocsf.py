@@ -19,6 +19,14 @@ What is produced:
                Base Event          class_uid 0, category 0, activity 99 (Other),
                                    for every other event (for example syslog lines)
 
+Anomaly explanations (ARG-72): the top features of an anomaly alert go to the Detection
+Finding's own ``anomaly_analyses`` attribute (Anomaly Analysis objects of OCSF 1.10.0).
+One analysis targets the alert's source (``analysis_targets``), lists one ``anomalies``
+entry per feature (the observed value, with the human sentence as ``observed_pattern``)
+and one ``baselines`` entry per feature (the normal value). OCSF observations hold text
+values only, so the exact numbers (deviation, ratio, model weight) are also kept under
+``unmapped.argus.explanation``, in the same form as ``alerts.enriched.jsonl``.
+
 Design rules:
     * Only attributes that exist in the pinned schema are written, and every
       attribute the schema marks as required is filled. ``metadata.profiles`` is
@@ -50,7 +58,15 @@ from datetime import UTC, datetime
 from typing import Any, TypeGuard
 
 from argus.export.jsonl import PathLike, iter_jsonl, write_jsonl
-from argus.models.schema import Alert, DetectionType, Event, MitreTechnique, Outcome, Severity
+from argus.models.schema import (
+    Alert,
+    DetectionType,
+    Event,
+    FeatureContribution,
+    MitreTechnique,
+    Outcome,
+    Severity,
+)
 
 __all__ = [
     "MAX_EVIDENCE_EVENTS",
@@ -375,6 +391,55 @@ def _entities_evidence(alert: Alert) -> Record | None:
     return {"name": "Alert entities", **entities}
 
 
+def _number_text(value: float) -> str:
+    """An observation value: OCSF observations are strings ("42", "1.2")."""
+    return str(int(value)) if value.is_integer() else f"{value:.6g}"
+
+
+def _anomaly_analyses(alert: Alert) -> list[Record]:
+    """The ``anomaly_analyses`` of a Detection Finding (ARG-72).
+
+    One Anomaly Analysis for the alert: its target is the source IP (or the model when
+    the alert has none), then one anomaly and one baseline per explained feature.
+    """
+    target: Record = (
+        {"name": alert.source_ip, "type": "Source IP"}
+        if alert.source_ip is not None
+        else {"name": _text(alert.rule_id), "type": "Detector"}
+    )
+    anomalies: list[Record] = []
+    baselines: list[Record] = []
+    for item in alert.explanation:
+        feature = _text(item.feature)
+        anomalies.append(
+            {
+                "observation_parameter": feature,
+                "observation_type": "Observed value",
+                "observations": [{"value": _number_text(item.value)}],
+                "observed_pattern": _text(item.summary),
+            }
+        )
+        baselines.append(
+            {
+                "observation_parameter": feature,
+                "observation_type": "Baseline value",
+                "observations": [{"value": _number_text(item.baseline)}],
+            }
+        )
+    return [{"analysis_targets": [target], "anomalies": anomalies, "baselines": baselines}]
+
+
+def _explanation_data(items: Iterable[FeatureContribution]) -> list[Record]:
+    """The exact explanation numbers kept under ``unmapped.argus.explanation``."""
+    data: list[Record] = []
+    for item in items:
+        entry = item.to_dict()
+        entry["feature"] = _text(item.feature)
+        entry["summary"] = _text(item.summary)
+        data.append(entry)
+    return data
+
+
 def alert_to_ocsf(alert: Alert, *, duplicate_count: int = 0) -> Record:
     """Convert one alert to an OCSF Detection Finding (class 2004).
 
@@ -431,6 +496,8 @@ def alert_to_ocsf(alert: Alert, *, duplicate_count: int = 0) -> Record:
     }
     if len(shown) < alert.event_count:
         argus_info["evidence_events_omitted"] = alert.event_count - len(shown)
+    if alert.explanation:
+        argus_info["explanation"] = _explanation_data(alert.explanation)
 
     record: Record = {
         "activity_id": activity_id,
@@ -458,6 +525,8 @@ def alert_to_ocsf(alert: Alert, *, duplicate_count: int = 0) -> Record:
         record["count"] = 1 + repeats
     record["finding_info"] = finding_info
     record["evidences"] = evidences
+    if alert.explanation:
+        record["anomaly_analyses"] = _anomaly_analyses(alert)
     observables = _observables(
         (
             (None, _OBS_IP, alert.source_ip),
@@ -869,6 +938,59 @@ def _check_evidence(problems: list[str], value: object, path: str) -> None:
         _check_http_response(problems, evidence["http_response"], f"{path}.http_response")
 
 
+def _check_observations(problems: list[str], value: object, path: str) -> None:
+    if not isinstance(value, list):
+        problems.append(f"{path}: required, must be a list")
+        return
+    for index, item in enumerate(value):
+        observation = _object(problems, item, f"{path}[{index}]")
+        if observation is not None and not isinstance(observation.get("value"), str):
+            problems.append(f"{path}[{index}].value: required, must be a string")
+
+
+def _check_anomaly_list(problems: list[str], value: object, path: str) -> None:
+    """Anomaly and Baseline objects: observation_parameter and observations are required."""
+    if not isinstance(value, list):
+        problems.append(f"{path}: must be a list")
+        return
+    for index, item in enumerate(value):
+        entry = _object(problems, item, f"{path}[{index}]")
+        if entry is None:
+            continue
+        parameter = entry.get("observation_parameter")
+        if not isinstance(parameter, str) or not parameter:
+            problems.append(f"{path}[{index}].observation_parameter: required, must be a string")
+        _check_observations(problems, entry.get("observations"), f"{path}[{index}].observations")
+
+
+def _check_anomaly_analyses(problems: list[str], value: object) -> None:
+    """Anomaly Analysis: analysis_targets (each with a name) and anomalies are required."""
+    if not isinstance(value, list):
+        problems.append("anomaly_analyses: must be a list")
+        return
+    for index, item in enumerate(value):
+        path = f"anomaly_analyses[{index}]"
+        analysis = _object(problems, item, path)
+        if analysis is None:
+            continue
+        targets = analysis.get("analysis_targets")
+        if not isinstance(targets, list):
+            problems.append(f"{path}.analysis_targets: required, must be a list")
+        else:
+            for number, target in enumerate(targets):
+                found = _object(problems, target, f"{path}.analysis_targets[{number}]")
+                if found is not None and not isinstance(found.get("name"), str):
+                    problems.append(
+                        f"{path}.analysis_targets[{number}].name: required, must be a string"
+                    )
+        if "anomalies" not in analysis:
+            problems.append(f"{path}.anomalies: required attribute is missing")
+        else:
+            _check_anomaly_list(problems, analysis["anomalies"], f"{path}.anomalies")
+        if "baselines" in analysis:
+            _check_anomaly_list(problems, analysis["baselines"], f"{path}.baselines")
+
+
 def _check_finding(problems: list[str], record: Mapping[str, Any]) -> None:
     _member(problems, record, "status_id", _FINDING_STATUS_IDS)
     _member(problems, record, "risk_level_id", _RISK_LEVEL_IDS)
@@ -901,6 +1023,8 @@ def _check_finding(problems: list[str], record: Mapping[str, Any]) -> None:
     else:
         for index, evidence in enumerate(evidences):
             _check_evidence(problems, evidence, f"evidences[{index}]")
+    if "anomaly_analyses" in record:
+        _check_anomaly_analyses(problems, record["anomaly_analyses"])
 
 
 def _check_authentication(problems: list[str], record: Mapping[str, Any]) -> None:

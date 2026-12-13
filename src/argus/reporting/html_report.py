@@ -65,7 +65,15 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from argus.analytics.geoip import is_internal
 from argus.export.jsonl import alert_from_ecs, iter_jsonl, read_events
-from argus.models.schema import Alert, DetectionType, Event, Severity
+from argus.models.schema import (
+    Alert,
+    DetectionType,
+    Event,
+    FeatureContribution,
+    SchemaError,
+    Severity,
+    explanation_from_ecs,
+)
 
 __all__ = [
     "DEFAULT_REPORT_PATH",
@@ -83,12 +91,15 @@ __all__ = [
     "AlertEvidence",
     "AlertRow",
     "EvidenceEvent",
+    "ExplanationLine",
     "ReportAlert",
     "ReportData",
     "SourceSummary",
     "SummaryCount",
     "build_report_data",
     "create_environment",
+    "explanation_lines",
+    "format_number",
     "format_timestamp",
     "read_report_alerts",
     "render_report",
@@ -182,6 +193,23 @@ class EvidenceEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class ExplanationLine:
+    """One feature that drove an anomaly alert (ARG-72), already formatted as text.
+
+    ``deviation`` is the signed z-score ("+12.3"), ``ratio`` the "x times normal" value
+    ("35.0x") or "-" when the baseline is 0, ``weight`` the Random Forest importance or "-".
+    """
+
+    feature: str
+    value: str
+    baseline: str
+    deviation: str
+    ratio: str
+    weight: str
+    summary: str
+
+
+@dataclass(frozen=True, slots=True)
 class AlertEvidence:
     """Everything the evidence card of one alert shows (ARG-53, FR-RPT-03).
 
@@ -204,6 +232,7 @@ class AlertEvidence:
     events: tuple[EvidenceEvent, ...]
     hidden_events: int
     expanded: bool
+    explanation: tuple[ExplanationLine, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +286,32 @@ def format_timestamp(ts: datetime) -> str:
     if ts.tzinfo is None or ts.utcoffset() is None:
         raise ValueError(f"timestamp must be timezone-aware (got {ts!r})")
     return ts.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def format_number(value: float) -> str:
+    """Compact number for the report: 42, 1.2, 0.3333 (no 42.0 or long fractions)."""
+    if value.is_integer():
+        return str(int(value))
+    return f"{value:.4g}"
+
+
+def explanation_lines(contributions: Iterable[FeatureContribution]) -> tuple[ExplanationLine, ...]:
+    """The explanation of an alert as text rows for the report and the dashboard."""
+    lines: list[ExplanationLine] = []
+    for item in contributions:
+        ratio = item.ratio
+        lines.append(
+            ExplanationLine(
+                feature=_clip(item.feature, MAX_FIELD_CHARS)[0],
+                value=format_number(item.value),
+                baseline=format_number(item.baseline),
+                deviation=f"{item.deviation:+.1f}",
+                ratio=NOT_AVAILABLE if ratio is None else f"{ratio:.1f}x",
+                weight=NOT_AVAILABLE if item.weight is None else f"{item.weight:.3f}",
+                summary=_clip(item.summary, MAX_DESCRIPTION_CHARS)[0],
+            )
+        )
+    return tuple(lines)
 
 
 def _row(item: ReportAlert) -> AlertRow:
@@ -350,6 +405,7 @@ def _evidence(item: ReportAlert, *, expanded: bool) -> AlertEvidence:
         events=tuple(_evidence_event(event) for event in ordered[:MAX_EVIDENCE_EVENTS]),
         hidden_events=max(0, len(ordered) - MAX_EVIDENCE_EVENTS),
         expanded=expanded,
+        explanation=explanation_lines(alert.explanation),
     )
 
 
@@ -491,7 +547,9 @@ def read_report_alerts(
 
     A line that is not valid JSON is skipped by ``iter_jsonl``; an alert that cannot
     be rebuilt (for example an evidence event missing from events.jsonl) is logged
-    and skipped. Raises ``OSError`` when the file cannot be read.
+    and skipped. Raises ``OSError`` when the file cannot be read. The anomaly explanation
+    (``argus.explanation``, ARG-72) is restored on the alert; files written before it
+    simply give alerts without an explanation.
     """
     alerts: list[ReportAlert] = []
     for number, record in enumerate(iter_jsonl(alerts_path, strict=False), start=1):
@@ -500,8 +558,25 @@ def read_report_alerts(
         except (ValueError, TypeError) as exc:
             logger.warning("Skipping alert record %d of %s: %s", number, alerts_path, exc)
             continue
+        alert.explanation = _explanation(record, number, alerts_path)
         alerts.append(ReportAlert(alert, _duplicate_count(record)))
     return alerts
+
+
+def _explanation(
+    record: dict[str, Any], number: int, alerts_path: PathLike
+) -> list[FeatureContribution]:
+    """argus.explanation of one record (ARG-72); empty when missing or malformed.
+
+    A malformed explanation is logged and dropped: the alert itself is still valid.
+    """
+    try:
+        return explanation_from_ecs(record)
+    except SchemaError as exc:
+        logger.warning(
+            "Ignoring the explanation of alert record %d of %s: %s", number, alerts_path, exc
+        )
+        return []
 
 
 # ---------------------------------------------------------------------------

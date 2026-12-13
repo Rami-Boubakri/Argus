@@ -47,6 +47,11 @@
   dl.facts dt, dl.facts dd { padding: 7px 0; border-bottom: 1px solid var(--line); }
   dl.facts dt { color: var(--soft); padding-right: var(--s5); }
   dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+  #why { margin-bottom: var(--s4); }
+  table.explanation { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  table.explanation th { text-align: left; color: var(--soft); font-weight: 600; padding: 7px var(--s4); border-bottom: 2px solid var(--line-2); }
+  table.explanation td { padding: 7px var(--s4); border-bottom: 1px solid var(--line); font-family: var(--mono); }
+  table.explanation td.sum { font-family: inherit; color: var(--soft); }
   @media (max-width: 1300px) { .ctx { grid-template-columns: 260px minmax(0, 1fr); } .timeline .v { font-size: 1.05rem; } .timeline > div { padding: 0 var(--s3); } }
 {% endblock %}
 {% block content %}
@@ -76,6 +81,26 @@
     <div><div class="k">Source IP</div><div class="v">{{ row.source_ip }}</div></div>
     <div><div class="k">Occurrences</div><div class="v">{{ evidence.occurrences }}</div></div>
   </div>
+
+  {% if evidence.explanation %}
+  <section id="why" class="panel" aria-labelledby="h-why">
+    <header><h2 id="h-why">Why this alert fired</h2><span class="muted">top {{ evidence.explanation | length }} feature(s), strongest first</span></header>
+    <div class="body">
+    <table class="explanation">
+      <thead>
+        <tr><th scope="col">Feature</th><th scope="col">Observed</th><th scope="col">Baseline</th><th scope="col">Deviation (z)</th><th scope="col">Times normal</th><th scope="col">Model weight</th><th scope="col">Summary</th></tr>
+      </thead>
+      <tbody>
+        {% for line in evidence.explanation %}
+        <tr class="contribution">
+          <td>{{ line.feature }}</td><td>{{ line.value }}</td><td>{{ line.baseline }}</td><td>{{ line.deviation }}</td><td>{{ line.ratio }}</td><td>{{ line.weight }}</td><td class="sum">{{ line.summary }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endif %}
 
   <section id="evidence" class="panel" aria-labelledby="h-evidence">
     <header><h2 id="h-evidence">Evidence events</h2><span class="muted">{{ evidence.events | length }} shown, oldest first</span></header>

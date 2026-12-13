@@ -38,6 +38,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 
+from argus.analytics.explain import DEFAULT_TOP_N, EXPLANATION_COLUMN, explain_rows
 from argus.analytics.features import KEY_COLUMNS
 from argus.analytics.zscore import (
     DEFAULT_STD_FLOOR,
@@ -45,6 +46,7 @@ from argus.analytics.zscore import (
     RATIO_VOLUME,
     STD_FLOOR,
 )
+from argus.models.schema import FeatureContribution
 
 logger = logging.getLogger(__name__)
 
@@ -233,10 +235,27 @@ def score_to_risk(score: float, threshold: float) -> int:
     return int(min(100, max(0, round(risk))))
 
 
+def explain(
+    windows: pd.DataFrame, model: IForestModel, top_n: int = DEFAULT_TOP_N
+) -> list[tuple[FeatureContribution, ...]]:
+    """The top features of each window, by distance from normal (ARG-72).
+
+    The same measure as top_feature in score_windows(): (value - median) / scale on the
+    cleaned matrix the forest scored, ranked by its absolute value (two-sided). The
+    baseline value is the normal median, so the first feature of a row is its top_feature.
+    """
+    matrix = _clean_matrix(windows, model.features, model.median)
+    median = pd.Series(model.median)[model.features]
+    scale = pd.Series(model.scale)[model.features]
+    deviations = (matrix - median) / scale
+    return explain_rows(matrix, model.median, deviations, top_n=top_n, two_sided=True)
+
+
 def detect(
     windows: pd.DataFrame,
     model: IForestModel | None,
     threshold: float | None = None,
+    top_n: int = DEFAULT_TOP_N,
 ) -> pd.DataFrame:
     """Return only the anomalous windows, most anomalous first, with a risk score.
 
@@ -244,7 +263,8 @@ def detect(
     training. Pass a number (e.g. 0.75) to make the detector stricter or looser.
 
     Output columns: source_ip, window_start, anomaly_score, top_feature,
-    risk_score, plus every feature value (so the report can show the evidence).
+    risk_score, plus every feature value (so the report can show the evidence) and,
+    when there is at least one hit, the explanation column (see explain()).
     Same shape as zscore.detect(), so `argus analyze` can call both the same way.
     """
     columns = [*KEY_COLUMNS, "anomaly_score", "top_feature", "risk_score"]
@@ -255,8 +275,12 @@ def detect(
     scored = score_windows(windows, model)
     hits = scored[scored["anomaly_score"] >= cut].copy()
     hits["risk_score"] = hits["anomaly_score"].map(lambda s: score_to_risk(s, cut))
-
     extra = [c for c in model.features if c in hits.columns]
+    if hits.empty:
+        return hits[columns + extra].reset_index(drop=True)
+    hits[EXPLANATION_COLUMN] = explain(hits, model, top_n)
     return (
-        hits[columns + extra].sort_values("anomaly_score", ascending=False).reset_index(drop=True)
+        hits[[*columns, *extra, EXPLANATION_COLUMN]]
+        .sort_values("anomaly_score", ascending=False)
+        .reset_index(drop=True)
     )
