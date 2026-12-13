@@ -54,3 +54,40 @@ jobs:
 
       - name: Run tests
         run: uv run --locked pytest
+  
+  quality-gate:
+    name: quality-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python 3.11
+        run: uv python install 3.11
+
+      - name: Install dependencies (locked)
+        run: uv sync --locked --all-groups
+
+      - name: Run the synthetic demo
+        run: bash scripts/final_demo.sh --synthetic
+
+      - name: Run the detection quality gate
+        run: uv run --locked python -m argus.lab.quality_gate --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the evaluation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-gate-evaluation
+          path: |
+            data/final-demo/evaluation.json
+            data/final-demo/evaluation.csv
+            data/final-demo/alerts.enriched.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
