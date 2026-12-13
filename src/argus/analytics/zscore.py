@@ -28,7 +28,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from argus.analytics.explain import DEFAULT_TOP_N, EXPLANATION_COLUMN, explain_rows
 from argus.analytics.features import KEY_COLUMNS
+from argus.models.schema import FeatureContribution
 
 logger = logging.getLogger(__name__)
 
@@ -152,15 +154,35 @@ def z_to_risk_score(z: float) -> int:
     return int(min(100, max(0, round(50 + (z - 3.0) * 15))))
 
 
+def explain(
+    scored: pd.DataFrame, baseline: ZScoreBaseline, top_n: int = DEFAULT_TOP_N
+) -> list[tuple[FeatureContribution, ...]]:
+    """The top features of each row of a score_windows() table (ARG-72).
+
+    Uses the same z_<feature> values as the detector (ratio volume gate included) and,
+    like the detector, only the side above normal. The baseline value is the baseline mean.
+    The first feature of a row is its top_feature.
+    """
+    features = [c for c in baseline.features if f"z_{c}" in scored.columns]
+    values = pd.DataFrame(
+        {c: pd.to_numeric(scored[c], errors="coerce").fillna(0.0) for c in features},
+        index=scored.index,
+    )
+    deviations = pd.DataFrame({c: scored[f"z_{c}"] for c in features}, index=scored.index)
+    return explain_rows(values, baseline.mean, deviations, top_n=top_n, two_sided=False)
+
+
 def detect(
     windows: pd.DataFrame,
     baseline: ZScoreBaseline | None,
     threshold: float = DEFAULT_THRESHOLD,
+    top_n: int = DEFAULT_TOP_N,
 ) -> pd.DataFrame:
     """Return only the anomalous windows, highest z first, with a risk score.
 
     Output columns: source_ip, window_start, z_max, top_feature, risk_score,
-    plus every feature value (so the report can show the evidence).
+    plus every feature value (so the report can show the evidence) and, when there is
+    at least one hit, the explanation column (the top_n features, see explain()).
     """
     columns = [*KEY_COLUMNS, "z_max", "top_feature", "risk_score"]
     if baseline is None or windows.empty:
@@ -169,6 +191,14 @@ def detect(
     scored = score_windows(windows, baseline)
     hits = scored[scored["z_max"] >= threshold].copy()
     hits["risk_score"] = hits["z_max"].map(z_to_risk_score)
+    if hits.empty:
+        extra = [c for c in baseline.features if c in hits.columns]
+        return hits[columns + extra].reset_index(drop=True)
+    hits[EXPLANATION_COLUMN] = explain(hits, baseline, top_n)
 
     extra = [c for c in baseline.features if c in hits.columns]
-    return hits[columns + extra].sort_values("z_max", ascending=False).reset_index(drop=True)
+    return (
+        hits[[*columns, *extra, EXPLANATION_COLUMN]]
+        .sort_values("z_max", ascending=False)
+        .reset_index(drop=True)
+    )

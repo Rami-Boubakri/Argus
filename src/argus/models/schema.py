@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import math
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -24,7 +25,9 @@ __all__ = [
     "DetectionType",
     "Event",
     "MitreTechnique",
+    "FeatureContribution",
     "Alert",
+    "explanation_from_ecs",
 ]
 
 
@@ -433,6 +436,106 @@ class MitreTechnique:
 
 
 # ---------------------------------------------------------
+# ANOMALY EXPLANATION MODEL (ARG-72)
+# ---------------------------------------------------------
+
+
+def _check_finite(name: str, value: Any) -> float:
+    """A real, finite number (int or float, not bool), returned as a float."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise SchemaError(name, "must be a number", value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise SchemaError(name, "must be a finite number", value)
+    return number
+
+
+def _short_number(value: float) -> str:
+    """Compact number for a sentence: 42, 1.2, 0.3333 (no 42.0 or long fractions)."""
+    if value.is_integer():
+        return str(int(value))
+    return f"{value:.4g}"
+
+
+@dataclass(slots=True, frozen=True)
+class FeatureContribution:
+    """One feature that drove an anomaly alert, compared with its normal value.
+
+    feature    the feature column, for example failed_count
+    value      the value observed in the flagged window
+    baseline   the normal value of the feature (baseline mean, or median for Isolation Forest)
+    deviation  signed standardized distance from normal: (value - baseline) / spread,
+               where spread is the floored standard deviation of normal traffic
+    weight     the model's importance of the feature (Random Forest only), else None
+    """
+
+    feature: str
+    value: float
+    baseline: float
+    deviation: float
+    weight: float | None = None
+
+    def __post_init__(self) -> None:
+        _check_str("feature", self.feature)
+        object.__setattr__(self, "value", _check_finite("value", self.value))
+        object.__setattr__(self, "baseline", _check_finite("baseline", self.baseline))
+        object.__setattr__(self, "deviation", _check_finite("deviation", self.deviation))
+        if self.weight is not None:
+            weight = _check_finite("weight", self.weight)
+            if weight < 0:
+                raise SchemaError("weight", "must be >= 0", self.weight)
+            object.__setattr__(self, "weight", weight)
+
+    @property
+    def ratio(self) -> float | None:
+        """How many times the normal value was observed; None when the baseline is not above 0."""
+        if self.baseline <= 0:
+            return None
+        return self.value / self.baseline
+
+    @property
+    def summary(self) -> str:
+        """One short sentence, for example "failed_count 42 vs baseline 1.2 (35.0x normal)"."""
+        ratio = self.ratio
+        detail = f"{ratio:.1f}x normal" if ratio is not None else f"z = {self.deviation:.1f}"
+        return (
+            f"{self.feature} {_short_number(self.value)} vs baseline "
+            f"{_short_number(self.baseline)} ({detail})"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form written under argus.explanation (derived fields included)."""
+        data: dict[str, Any] = {
+            "feature": self.feature,
+            "value": self.value,
+            "baseline": self.baseline,
+            "deviation": self.deviation,
+        }
+        if self.ratio is not None:
+            data["ratio"] = self.ratio
+        if self.weight is not None:
+            data["weight"] = self.weight
+        data["summary"] = self.summary
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Any) -> FeatureContribution:
+        """Rebuild a contribution from to_dict() output. ratio and summary are recomputed."""
+        if not isinstance(data, dict):
+            raise SchemaError("explanation", "every item must be a JSON object", data)
+        try:
+            return cls(
+                feature=data["feature"],
+                value=data["value"],
+                baseline=data["baseline"],
+                deviation=data["deviation"],
+                weight=data.get("weight"),
+            )
+        except KeyError as exc:
+            raise SchemaError("explanation", f"item is missing {exc}", data) from None
+        
+
+# ---------------------------------------------------------
 # ALERT MODEL
 # ---------------------------------------------------------
 
@@ -461,6 +564,9 @@ class Alert:
     # Enrichment (filled later by the GeoIP step)
     geo_country_iso: str | None = None
     as_org_name: str | None = None
+
+    # Why an anomaly alert fired: its top features (ARG-72). Empty for rule alerts.
+    explanation: list[FeatureContribution] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for name in ("rule_id", "rule_name", "ruleset", "id"):
@@ -494,6 +600,12 @@ class Alert:
                     "geo_country_iso", "must be a 2-letter ISO code", self.geo_country_iso
                 )
             self.geo_country_iso = self.geo_country_iso.upper()
+        if not isinstance(self.explanation, list) or not all(
+            isinstance(item, FeatureContribution) for item in self.explanation
+        ):
+            raise SchemaError(
+                "explanation", "must be a list of FeatureContribution", self.explanation
+            )
 
     @property
     def severity(self) -> Severity:
@@ -569,8 +681,25 @@ class Alert:
         _set(d, "argus.event_count", self.event_count)
         _set(d, "argus.dedup_key", self.dedup_key)
         _set(d, "argus.event_ids", [e.id for e in self.events])
+        _set(d, "argus.explanation", [item.to_dict() for item in self.explanation])
         return d
 
     def to_json(self) -> str:
         """One JSON line, ready for alerts.jsonl."""
         return json.dumps(self.to_ecs(), ensure_ascii=False, separators=(",", ":"))
+
+
+def explanation_from_ecs(data: dict[str, Any]) -> list[FeatureContribution]:
+    """Read argus.explanation from Alert.to_ecs() output (ARG-72).
+
+    A record without the field (a rule alert, or a file written before ARG-72) gives an
+    empty list. A field that is present but malformed raises SchemaError.
+    """
+    if not isinstance(data, dict):
+        raise SchemaError("alert", "must be a JSON object", data)
+    items = _get(data, "argus.explanation")
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise SchemaError("argus.explanation", "must be a list", items)
+    return [FeatureContribution.from_dict(item) for item in items]

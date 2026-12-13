@@ -68,8 +68,11 @@ import pandas as pd
 import sklearn
 from sklearn.ensemble import RandomForestClassifier
 
+from argus.analytics.explain import DEFAULT_TOP_N, EXPLANATION_COLUMN, explain_rows
 from argus.analytics.features import AUTH_FEATURES, KEY_COLUMNS, WEB_FEATURES
 from argus.analytics.labeling import ATTACK, LABEL_COLUMN, NORMAL, ChronologicalSplit
+from argus.analytics.zscore import DEFAULT_STD_FLOOR, STD_FLOOR
+from argus.models.schema import FeatureContribution
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +96,9 @@ __all__ = [
     "build_metadata",
     "check_threshold",
     "detect",
+    "explain",
     "feature_matrix",
+    "reference_profile",
     "load_model",
     "model_paths",
     "read_metadata",
@@ -445,18 +450,69 @@ def top_feature(model: RandomForestModel) -> str:
     return model.features[int(np.argmax(importances))]
 
 
+def reference_profile(matrix: pd.DataFrame) -> tuple[dict[str, float], dict[str, float]]:
+    """Mean and floored standard deviation of each column: what "normal" looks like.
+
+    The floor is the Z-score ``STD_FLOOR``, so one extra event is never a large deviation.
+    One row (or none) gives a standard deviation of 0, which the floor replaces.
+    """
+    mean: dict[str, float] = {}
+    spread: dict[str, float] = {}
+    for col in matrix.columns:
+        name = str(col)
+        values = matrix[col].astype(float)
+        sd = float(values.std()) if len(values) > 1 else 0.0
+        mean[name] = float(values.mean()) if len(values) else 0.0
+        floor = STD_FLOOR.get(name, DEFAULT_STD_FLOOR)
+        spread[name] = max(sd if math.isfinite(sd) else 0.0, floor)
+    return mean, spread
+
+
+def explain(
+    model: RandomForestModel,
+    windows: pd.DataFrame,
+    flagged: Sequence[bool] | np.ndarray,
+    top_n: int = DEFAULT_TOP_N,
+) -> list[tuple[FeatureContribution, ...]]:
+    """The top features of each flagged window (ARG-72), in the order of ``windows``.
+
+    The forest gives no per-window reason, so each flagged window is compared with the
+    windows of the same run that the forest judged normal (p below the threshold):
+    deviation = (value - mean) / floored std, and the ranking strength is that absolute
+    deviation weighted by ``feature_importances_``. When every window is flagged, all the
+    windows are the reference. The model metadata is not changed, so models trained
+    before ARG-72 are explained too. Returns one tuple per flagged window.
+    """
+    mask = np.asarray(flagged, dtype=bool)
+    if mask.shape != (len(windows),):
+        raise ValueError("flagged must hold one boolean per window")
+    matrix = pd.DataFrame(
+        feature_matrix(windows, model.features), columns=list(model.features), index=windows.index
+    )
+    reference = matrix[~mask] if (~mask).any() else matrix
+    mean, spread = reference_profile(reference)
+    hits = matrix[mask]
+    deviations = (hits - pd.Series(mean)) / pd.Series(spread)
+    importances = np.asarray(model.classifier.feature_importances_, dtype=float)
+    weights = {name: float(w) for name, w in zip(model.features, importances, strict=True)}
+    return explain_rows(hits, mean, deviations, weights=weights, top_n=top_n, two_sided=True)
+
+
 def detect(
     windows: pd.DataFrame,
     model: RandomForestModel | None,
     threshold: float = DEFAULT_THRESHOLD,
+    top_n: int = DEFAULT_TOP_N,
 ) -> pd.DataFrame:
     """Return the windows classified as attack, most probable first, with a risk score.
 
     A window is flagged when its attack probability p is at least ``threshold`` (default
     0.5, FR-ANA-21). Output columns: ``source_ip``, ``window_start``,
     ``attack_probability``, ``top_feature``, ``risk_score``, then every feature value of
-    the model (the evidence). Same shape as ``zscore.detect()`` and ``iforest.detect()``,
-    so ``alert_builder.build_anomaly_alerts(hits, events, RULE_ID)`` builds the AN-RF
+    the model (the evidence) and, when there is at least one hit, the explanation column
+    (the top_n features of the window, see ``explain``). Same shape as
+    ``zscore.detect()`` and ``iforest.detect()``, so
+    ``alert_builder.build_anomaly_alerts(hits, events, RULE_ID)`` builds the AN-RF
     alerts. ``model=None`` (no valid model, see ``load_model``) or no window gives an
     empty table. A bad ``threshold`` raises ``ValueError`` (``check_threshold``), and a
     missing feature column too (``feature_matrix``). The input table is never modified.
@@ -470,11 +526,15 @@ def detect(
 
     scored = windows.copy()
     scored[PROBABILITY_COLUMN] = attack_probability(model, windows)
-    hits = scored[scored[PROBABILITY_COLUMN] >= cut].copy()
+    flagged = scored[PROBABILITY_COLUMN] >= cut
+    hits = scored[flagged].copy()
     hits["top_feature"] = top_feature(model)
     hits["risk_score"] = [risk_score(p) for p in hits[PROBABILITY_COLUMN]]
+    if hits.empty:
+        return hits[[*columns, *model.features]].reset_index(drop=True)
+    hits[EXPLANATION_COLUMN] = explain(model, windows, flagged.to_numpy(), top_n)
     return (
-        hits[[*columns, *model.features]]
+        hits[[*columns, *model.features, EXPLANATION_COLUMN]]
         .sort_values(PROBABILITY_COLUMN, ascending=False, kind="stable")
         .reset_index(drop=True)
     )

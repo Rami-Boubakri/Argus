@@ -33,6 +33,7 @@
   summary { cursor: pointer; font-weight: bold; }
   pre.raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; }
   .cut { color: #ab091e; font-style: italic; }
+  table.explanation { width: auto; margin: 0.25rem 0 0.75rem 0; }
   footer { margin-top: 2rem; font-size: 0.8rem; }
 </style>
 </head>
@@ -215,6 +216,37 @@
       <dt>Occurrences</dt><dd>{{ item.occurrences }} (merged repeats: {{ item.row.duplicate_count }})</dd>
       <dt>Description</dt><dd>{{ item.description }}{% if item.description_omitted %} <span class="cut">&hellip; [{{ item.description_omitted }} more characters not shown]</span>{% endif %}</dd>
     </dl>
+    {% if item.explanation %}
+      <div class="why">
+        <h4>Why this alert fired</h4>
+        <table class="explanation">
+          <thead>
+            <tr>
+              <th scope="col">Feature</th>
+              <th scope="col">Observed</th>
+              <th scope="col">Baseline</th>
+              <th scope="col">Deviation (z)</th>
+              <th scope="col">Times normal</th>
+              <th scope="col">Model weight</th>
+              <th scope="col">Summary</th>
+            </tr>
+          </thead>
+          <tbody>
+    {% for line in item.explanation %}
+              <tr class="contribution">
+                <td>{{ line.feature }}</td>
+                <td class="num">{{ line.value }}</td>
+                <td class="num">{{ line.baseline }}</td>
+                <td class="num">{{ line.deviation }}</td>
+                <td class="num">{{ line.ratio }}</td>
+                <td class="num">{{ line.weight }}</td>
+                <td>{{ line.summary }}</td>
+              </tr>
+    {% endfor %}
+            </tbody>
+          </table>
+        </div>
+    {% endif %}
     <details{% if item.expanded %} open{% endif %}>
       <summary>Evidence events ({{ item.row.event_count }}{% if item.hidden_events %}, first {{ item.events | length }} shown{% endif %})</summary>
       <table class="events">

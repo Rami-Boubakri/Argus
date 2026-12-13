@@ -16,6 +16,8 @@ What one alert contains:
     * rule_description = which model raised it, the score, the top feature and
       every feature value, so a human can read the finding without the model
     * id = deterministic (same window -> same id), timestamp = last event time
+    * explanation = the top features of the window from the detector's explanation
+      column (ARG-72), kept through deduplication and written as argus.explanation
 
 A flagged window with no matching event cannot become an Alert (an Alert needs
 at least one event), so it is skipped with a warning. Bad rows never stop the
@@ -41,12 +43,13 @@ from typing import Any
 
 import pandas as pd
 
+from argus.analytics.explain import EXPLANATION_COLUMN
 from argus.analytics.features import AUTH_FEATURES, DEFAULT_WINDOW, KEY_COLUMNS, WEB_FEATURES
 from argus.analytics.iforest import RULE_ID as IFOREST_RULE_ID
 from argus.analytics.random_forest import PROBABILITY_COLUMN as RF_SCORE_COLUMN
 from argus.analytics.random_forest import RULE_ID as RF_RULE_ID
 from argus.analytics.zscore import RULE_ID as ZSCORE_RULE_ID
-from argus.models.schema import Alert, DetectionType, Event, MitreTechnique
+from argus.models.schema import Alert, DetectionType, Event, FeatureContribution, MitreTechnique
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +190,21 @@ def _window_events(items: list[Event], start: datetime, end: datetime) -> list[E
     return items[lo:hi]
 
 
+def explanation_of(row: pd.Series[Any]) -> list[FeatureContribution]:
+    """The explanation a detector stored in a detect() row (ARG-72).
+
+    Empty when the table has no explanation column (an older or hand-made table) or the
+    cell holds anything other than a list or tuple of FeatureContribution.
+    """
+    value = row.get(EXPLANATION_COLUMN)
+    if not isinstance(value, list | tuple):
+        return []
+    if not all(isinstance(item, FeatureContribution) for item in value):
+        logger.warning("Ignoring a malformed explanation: %r", value)
+        return []
+    return list(value)
+
+
 def _single(values: Iterable[str | None]) -> str | None:
     """The one value all events agree on, or None. A guess would split the dedup key."""
     unique = {v for v in values if v}
@@ -241,7 +259,7 @@ def build_anomaly_alerts(
     if length <= pd.Timedelta(0):
         raise ValueError(f"window must be positive, got {window!r}")
 
-    non_features = {*required, "z_max", "anomaly_score"}
+    non_features = {*required, "z_max", "anomaly_score", EXPLANATION_COLUMN}
     features = [c for c in hits.columns if c not in non_features]
     dataset = dataset or infer_dataset(features)
     by_ip = _index_events(events, dataset)
@@ -310,4 +328,5 @@ def _build_one(
         id=alert_id(model.rule_id, source_ip, start, dataset),
         source_ip=source_ip,
         host_hostname=_single(e.host_hostname for e in matched),
+        explanation=explanation_of(row),
     )
