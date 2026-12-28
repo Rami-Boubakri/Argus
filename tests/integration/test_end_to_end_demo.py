@@ -6,7 +6,7 @@ The demo script runs the real commands, each in its own process, on the seeded s
 
 These tests run it once in a temporary folder and check what each step left behind: the
 parsed events, the rule alerts (SL-AUTH-001 and a web rule), the anomaly alerts (Z-score and
-Isolation Forest), the HTML report, the recorded run times, the rejected lines, and that
+Isolation Forest), the PDF report, the recorded run times, the rejected lines, and that
 analyze gives the same result in a later session from the files alone.
 """
 
@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from pypdf import PdfReader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEMO_SCRIPT = PROJECT_ROOT / "scripts" / "demo_pipeline.py"
@@ -104,7 +105,7 @@ def test_demo_writes_the_files_that_connect_the_commands(demo: Demo) -> None:
         "events.jsonl",
         "alerts.jsonl",
         "alerts.enriched.jsonl",
-        "report.html",
+        "report.pdf",
         "rejected.jsonl",
         "run-times.json",
     ):
@@ -214,14 +215,15 @@ def test_analyze_in_a_later_session_gives_the_same_result(demo: Demo, tmp_path: 
 
 # --- argus report ------------------------------------------------------------------
 def test_report_shows_rule_and_anomaly_alerts_for_both_attackers(demo: Demo) -> None:
-    """AT-01, FR-RPT-01: the HTML report contains the alerts of the whole pipeline."""
-    html = demo.path("report.html").read_text(encoding="utf-8")
+    """AT-01, FR-RPT-01: the PDF report contains the alerts of the whole pipeline."""
+    report = demo.path("report.pdf")
 
-    assert html.startswith("<!DOCTYPE html>")
-    assert "<script" not in html  # self-contained, nothing to run
+    assert report.read_bytes().startswith(b"%PDF-")
+    text = "\n".join(page.extract_text() for page in PdfReader(report).pages)
+    assert "Argus Security Incident Report" in text
     for expected in ("SL-AUTH-001", "AN-ZSCORE", "AN-IFOREST", gen.BRUTE_IP, gen.SCAN_IP):
-        assert expected in html, expected
-    assert "Failed password" in html  # the raw log line is shown as evidence
+        assert expected in text, expected
+    assert "Failed password" in text  # the raw log line is shown as evidence
 
 
 def test_report_counts_match_the_enriched_alerts(demo: Demo) -> None:

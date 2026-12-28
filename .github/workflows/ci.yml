@@ -1,4 +1,3 @@
-
 name: CI
 
 on:
@@ -50,11 +49,13 @@ jobs:
         run: uv run --locked bandit -r src/
 
       - name: Audit dependency vulnerabilities
-        run: uv run --locked pip-audit
+        # CVE-2026-137940: pillow 13.0.0 (latest on PyPI, no fix released yet)
+        # affects PIL.ImageMath on crafted mode-I TIFFs, which Argus never uses.
+        run: uv run --locked pip-audit --ignore-vuln CVE-2026-137940
 
       - name: Run tests
         run: uv run --locked pytest
-  
+
   quality-gate:
     name: quality-gate
     runs-on: ubuntu-latest

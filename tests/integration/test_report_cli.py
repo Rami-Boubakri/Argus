@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 from typer.testing import CliRunner
 
 from argus.cli.main import app
@@ -91,7 +92,7 @@ def write_inputs(directory: Path, events_name: str = "events.jsonl") -> tuple[Pa
 
 def run_report(workspace: Path, *extra: str) -> tuple[Path, str]:
     events_path, alerts_path = write_inputs(workspace / "input")
-    output_path = workspace / "output" / "report.html"
+    output_path = workspace / "output" / "report.pdf"
 
     result = runner.invoke(
         app,
@@ -114,15 +115,19 @@ def run_report(workspace: Path, *extra: str) -> tuple[Path, str]:
 
 
 # --- successful runs ---------------------------------------------------------------
-def test_report_writes_an_html_file_and_prints_a_summary(workspace: Path) -> None:
-    """FR-CLI-04 / FR-RPT-01: the three options create one HTML file."""
-    output_path, output = run_report(workspace)
-    html = output_path.read_text(encoding="utf-8")
+def pdf_text(path: Path) -> str:
+    return "\n".join(page.extract_text() for page in PdfReader(path).pages)
 
-    assert html.startswith("<!DOCTYPE html>")
-    assert "SL-AUTH-001" in html
-    assert "SSH brute force" in html
-    assert "Events analysed" in html
+
+def test_report_writes_a_pdf_file_and_prints_a_summary(workspace: Path) -> None:
+    """FR-CLI-04 / FR-RPT-01: the three options create one PDF file."""
+    output_path, output = run_report(workspace)
+    assert output_path.read_bytes().startswith(b"%PDF-")
+    text = pdf_text(output_path)
+
+    assert "Argus Security Incident Report" in text
+    assert "SL-AUTH-001" in text
+    assert "SSH brute force" in text
 
     lines = output.splitlines()
 
@@ -143,16 +148,17 @@ def test_report_default_options(workspace: Path) -> None:
 
     assert result.exit_code == 0, result.output
 
-    output_path = workspace / "reports" / "report.html"
+    output_path = workspace / "reports" / "report.pdf"
 
     assert output_path.is_file()
-    assert "SL-AUTH-001" in output_path.read_text(encoding="utf-8")
-    assert "Report output: " + str(Path("reports") / "report.html") in result.output
+    assert output_path.read_bytes().startswith(b"%PDF-")
+    assert "SL-AUTH-001" in pdf_text(output_path)
+    assert "Report output: " + str(Path("reports") / "report.pdf") in result.output
 
 
 def test_report_long_output_option(workspace: Path) -> None:
     events_path, alerts_path = write_inputs(workspace / "input")
-    output_path = workspace / "custom.html"
+    output_path = workspace / "custom.pdf"
 
     result = runner.invoke(
         app,
@@ -190,14 +196,14 @@ def test_report_replaces_an_earlier_report(workspace: Path) -> None:
     )
 
     assert result.exit_code == 0, result.output
-    assert "old report" not in output_path.read_text(encoding="utf-8")
+    assert output_path.read_bytes().startswith(b"%PDF-")
 
 
 def test_report_with_no_alerts_is_still_a_report(workspace: Path) -> None:
     events_path, _ = write_inputs(workspace / "input")
     empty_alerts = workspace / "empty.jsonl"
     empty_alerts.write_text("", encoding="utf-8")
-    output_path = workspace / "report.html"
+    output_path = workspace / "report.pdf"
 
     result = runner.invoke(
         app,
@@ -214,7 +220,7 @@ def test_report_with_no_alerts_is_still_a_report(workspace: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "Alerts reported: 0" in result.output
-    assert "No alerts were found" in output_path.read_text(encoding="utf-8")
+    assert "No alerts were found" in pdf_text(output_path)
 
 
 def test_report_shows_an_injected_script_as_text(workspace: Path) -> None:
@@ -249,14 +255,15 @@ def test_report_shows_an_injected_script_as_text(workspace: Path) -> None:
             "--alerts",
             str(enriched_path),
             "-o",
-            str(workspace / "report.html"),
+            str(workspace / "report.pdf"),
         ],
     )
-    html = (workspace / "report.html").read_text(encoding="utf-8")
+    report = workspace / "report.pdf"
 
     assert result.exit_code == 0, result.output
-    assert "<script" not in html.lower()
-    assert "&lt;script&gt;" in html
+    assert report.read_bytes().startswith(b"%PDF-")
+    # PDF text is drawn, never executed; the payload is kept as plain text.
+    assert "<script>" in pdf_text(report)
 
 
 # --- errors ------------------------------------------------------------------------
@@ -266,7 +273,7 @@ def test_report_missing_input_file(workspace: Path, missing: str) -> None:
     events_path, alerts_path = write_inputs(workspace / "input")
     paths = {"--events": events_path, "--alerts": alerts_path}
     paths[missing] = workspace / "missing.jsonl"
-    output_path = workspace / "output" / "report.html"
+    output_path = workspace / "output" / "report.pdf"
 
     arguments = ["report", "-o", str(output_path)]
     for option, path in paths.items():
@@ -353,7 +360,7 @@ def test_report_unwritable_output(workspace: Path) -> None:
             "--alerts",
             str(alerts_path),
             "-o",
-            str(workspace / "blocker" / "report.html"),
+            str(workspace / "blocker" / "report.pdf"),
         ],
     )
 
@@ -383,7 +390,7 @@ def test_report_is_listed_by_the_main_help() -> None:
 def test_report_independent_process(workspace: Path) -> None:
     """FR-CLI-07: files from an earlier session are enough; two runs give the same report."""
     events_path, alerts_path = write_inputs(workspace / "input")
-    outputs = [workspace / "first.html", workspace / "second.html"]
+    outputs = [workspace / "first.pdf", workspace / "second.pdf"]
 
     for output_path in outputs:
         run = subprocess.run(  # noqa: S603
@@ -409,9 +416,9 @@ def test_report_independent_process(workspace: Path) -> None:
         assert run.returncode == 0, run.stderr
         assert "Report completed." in run.stdout
 
-    first, second = (path.read_text(encoding="utf-8") for path in outputs)
+    first, second = (pdf_text(path) for path in outputs)
 
     assert "SL-AUTH-001" in first
     # Only the generation time differs between two runs.
-    stamp = re.compile(r"Generated [^<]*")
+    stamp = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
     assert stamp.sub("", first) == stamp.sub("", second)
