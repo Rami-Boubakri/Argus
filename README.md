@@ -4,7 +4,7 @@
 
 **Lightweight log-based SIEM and intrusion detection engine, written in Python.**
 
-Rule-based detection mapped to MITRE ATT&CK · Statistical and machine-learning anomaly detection · ECS-normalized events · Self-contained HTML incident reports · Local alerts dashboard · OCSF export
+Rule-based detection mapped to MITRE ATT&CK · Statistical and machine-learning anomaly detection · ECS-normalized events · Structured PDF incident reports · Local alerts dashboard · OCSF export
 
 [CI](https://github.com/Rami-Boubakri/Argus/actions/workflows/ci.yml)
 Python
@@ -58,7 +58,7 @@ and analyses them in two complementary layers:
    Isolation Forest and a supervised Random Forest.
 
 Alerts from both layers are deduplicated, enriched with GeoIP context and presented in a
-standalone HTML incident report that an analyst can open offline, in a local web
+structured PDF incident report that an analyst can open offline, in a local web
 dashboard, or as OCSF records for another security tool.
 
 Argus is designed for small environments, security labs and teaching: it installs as a
@@ -74,9 +74,9 @@ replayed and tested in isolation.
 | **Rule detection** | YAML rule engine with sliding windows, thresholds, distinct counting, sequences and substring indicators; 8 rules covering credential access and reconnaissance |
 | **Anomaly detection** | Per-IP 5-minute feature windows; Z-score, Isolation Forest and a supervised Random Forest trained on labelled captures |
 | **Enrichment** | Alert deduplication with preserved evidence; GeoIP country and ASN |
-| **Reporting** | Single-file HTML incident report (no scripts, no external resources), served locally with `argus report --open`; read-only alerts dashboard with filtering, sorting and per-alert evidence |
+| **Reporting** | Structured multi-page PDF incident report (`fpdf2` with bundled DejaVu Unicode fonts), opened with `argus report --open`; read-only alerts dashboard with filtering, sorting and per-alert evidence |
 | **Interoperability** | OCSF 1.10.0 export of events and alerts (JSON Lines), validated before it is written |
-| **Engineering** | File-based contracts between commands, deterministic outputs, standardized exit codes, 1,925 automated tests, ~99% line coverage; CI gates for linting, strict typing, Bandit and pip-audit on every pull request |
+| **Engineering** | File-based contracts between commands, deterministic outputs, standardized exit codes, 2,099 automated tests, ~99% line coverage; CI gates for linting, strict typing, Bandit, pip-audit and detection quality regression on every pull request |
 
 ## Architecture
 
@@ -115,13 +115,13 @@ flowchart LR
     end
     H --> I[(alerts.enriched.jsonl)]
     subgraph Reporting
-        I --> J[HTML report]
+        I --> J[PDF report]
         D --> J
         I --> L[Alerts dashboard]
         I --> M[OCSF export]
         D --> M
     end
-    J --> K[report.html]
+    J --> K[report.pdf]
 ```
 
 **Design principles**
@@ -230,7 +230,7 @@ Everything is written to `data/final-demo/`, which is git-ignored; no tracked fi
 changed. Open the results with:
 
 ```bash
-argus report --events data/final-demo/events.jsonl --alerts data/final-demo/alerts.enriched.jsonl -o data/final-demo/report.html --open
+argus report --events data/final-demo/events.jsonl --alerts data/final-demo/alerts.enriched.jsonl -o data/final-demo/report.pdf --open
 argus dashboard --alerts data/final-demo/alerts.enriched.jsonl
 ```
 
@@ -242,7 +242,7 @@ Guide, expected results and presentation checklist: [docs/final_demo.md](docs/fi
 argus detect   "log_directory"   Parse raw logs, apply detection rules
 argus train                      Train the supervised Random Forest per log source
 argus analyze                    Run anomaly detection, deduplication and enrichment
-argus report                     Generate the HTML incident report (optionally serve and open it)
+argus report                     Generate the PDF incident report (optionally open it)
 argus export                     Export events and alerts as OCSF records
 argus dashboard                  Explore the enriched alerts in a local web dashboard
 ```
@@ -253,7 +253,7 @@ repository root, where `argus.toml` and the `rules` folder are. A complete run:
 ```bash
 argus detect path/to/logs --events-output data/events.jsonl --alerts-output data/alerts.jsonl
 argus analyze --events data/events.jsonl --alerts data/alerts.jsonl -o data/alerts.enriched.jsonl
-argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.html --open
+argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.pdf --open
 argus dashboard --alerts data/alerts.enriched.jsonl
 ```
 
@@ -313,21 +313,19 @@ argus analyze --events data/events.jsonl --alerts data/alerts.jsonl -o data/aler
 
 ### `argus report`
 
-Generates the standalone HTML incident report. With `--open`, it also serves the report
-on `http://127.0.0.1` and opens it in the default web browser until Ctrl+C, which avoids
-depending on the program associated with `.html` files.
+Generates the structured multi-page PDF incident report. With `--open`, it opens the
+generated PDF directly in the system's default PDF viewer.
 
 ```bash
-argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.html --open
+argus report --events data/events.jsonl --alerts data/alerts.enriched.jsonl -o reports/report.pdf --open
 ```
 
 | Option | Description | Default |
 |---|---|---|
 | `--events` | Normalized events (JSONL) | `data/events.jsonl` |
 | `--alerts` | Enriched alerts from `argus analyze` | `data/alerts.enriched.jsonl` |
-| `-o`, `--output` | HTML report | `reports/report.html` |
-| `--open` | Serve the report locally and open it in the browser | off |
-| `--port` | Port used by `--open` (0 picks a free port) | `8060` |
+| `-o`, `--output` | PDF incident report | `reports/report.pdf` |
+| `--open` | Open the generated PDF in the default viewer | off |
 
 ### `argus export`
 
@@ -452,18 +450,18 @@ the analysed events themselves.
 
 ## Incident reporting
 
-### HTML report
+### PDF report
 
-`argus report` produces a single HTML file intended for analysts and reviewers:
+`argus report` produces a structured, multi-page A4 PDF incident report intended for analysts and reviewers:
 
 - overview of analysed events and reported alerts;
 - summary by severity and by detection type (rule or anomaly);
 - alert table with rule, source, score, severity and occurrence count;
 - one evidence card per alert with the contributing raw log lines, shown as escaped text.
 
-The report contains no JavaScript and loads no external resources, so it can be archived,
-attached to a ticket or opened on an offline workstation. `argus report --open` serves it
-on the loopback address only.
+The report is rendered offline in pure Python (`fpdf2` with bundled DejaVu fonts) with no
+external resources or native OS library dependencies, so it can be archived, attached to a
+ticket or opened on an offline workstation. `argus report --open` opens it in the default PDF viewer.
 
 ### Alerts dashboard
 
@@ -506,7 +504,7 @@ reported as a configuration error (exit code 1).
 | `rejected.jsonl` | `detect` | analyst | Rejected lines with file, line number and reason |
 | `rf_auth`, `rf_web` models and metadata | `train` | `analyze` | Random Forest per log source, with SHA-256 digest |
 | `alerts.enriched.jsonl` | `analyze` | `report`, `export`, `dashboard` | Rule and anomaly alerts, deduplicated and enriched |
-| `report.html` | `report` | analyst | Standalone incident report |
+| `report.pdf` | `report` | analyst | Structured PDF incident report |
 | `alerts.ocsf.jsonl`, `events.ocsf.jsonl` | `export` | other security tools | OCSF 1.10.0 records |
 
 Output files are replaced on success. The two outputs of `detect` are written separately,
@@ -524,7 +522,7 @@ Argus is validated at five levels.
 | Controlled lab captures | Normal-only baseline, Hydra SSH brute force and Nikto web scan with ground truth | `lab/`, captures not committed |
 | Detection quality evaluation | Precision, recall and F1 per detector on the lab captures | `lab/eval.py` |
 
-Current suite: **1,925 tests**, **99.21% coverage** (CI gate: 70%).
+Current suite: **2,099 tests**, **98.98% coverage** (CI gate: 70%).
 
 ### Synthetic web scenarios
 
@@ -608,7 +606,7 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 - Every pull request is scanned with Bandit and pip-audit before it can be merged.
 - Report and dashboard rendering escape all log content, so hostile input in log lines is
   displayed as text and never executed.
-- `argus report --open` and `argus dashboard` listen on `127.0.0.1` by default.
+- `argus dashboard` listens on `127.0.0.1` by default (no external network exposure).
 - To report a vulnerability in Argus, contact the maintainers privately through GitHub
   rather than opening a public issue.
 
@@ -618,7 +616,7 @@ uv run pytest tests/integration --no-cov        # pipelines and CLI processes
 - [x] YAML rule engine and authentication and web rulesets
 - [x] Z-score, Isolation Forest and Random Forest models
 - [x] Deduplication and GeoIP enrichment
-- [x] HTML incident report and `argus report`
+- [x] PDF incident report and `argus report`
 - [x] End-to-end demonstration and replay from files
 - [x] CI static analysis, security scanning and dependency advisory gates
 - [x] Controlled Hydra and Nikto lab captures with ground truth
@@ -652,6 +650,7 @@ timeout. Every gate is blocking: a single failure fails the CI job.
 | Static security analysis | `uv run --locked bandit -r src/` | Common Python security weaknesses in `src/` |
 | Dependency advisories | `uv run --locked pip-audit` | Known vulnerabilities in runtime and development dependencies |
 | Tests and coverage | `uv run --locked pytest` | Unit and integration tests, minimum 70% global coverage |
+| Detection quality gate | `bash scripts/final_demo.sh --synthetic && uv run --locked python -m argus.lab.quality_gate` | Regression check on synthetic detection precision, recall and F1 |
 
 Run the same gates locally before opening a pull request:
 
@@ -709,8 +708,8 @@ src/argus/
   detection/     YAML rule loader and engine
   analytics/     features, Z-score, Isolation Forest, Random Forest, dedup, GeoIP
   export/        JSONL and OCSF exporters and loaders
-  reporting/     HTML incident report, alerts dashboard, local report server
-  lab/           capture, Nikto and evaluation helpers
+  reporting/     PDF incident report, shared report data layer, alerts dashboard
+  lab/           capture, Nikto, evaluation and CI quality gate helpers
   cli/           argus command line
 rules/
   auth/          authentication rules
