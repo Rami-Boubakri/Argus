@@ -5,7 +5,7 @@ What it does, step by step, in one output folder (default ``scratch/demo-e2e``):
     0. writes seeded raw sample logs  (lab/sample/gen_sample_logs.py)  -> logs/
     1. argus detect   logs/  ->  events.jsonl, alerts.jsonl, rejected.jsonl
     2. argus analyze  events.jsonl + alerts.jsonl  ->  alerts.enriched.jsonl
-    3. argus report   events.jsonl + alerts.enriched.jsonl  ->  report.html
+    3. argus report   events.jsonl + alerts.enriched.jsonl  ->  report.pdf
     4. argus analyze again, in a new process, on the files from step 1 only, and compares
        the result byte for byte with step 2 (FR-CLI-07: files alone are enough)
 
@@ -45,7 +45,7 @@ MANAGED_FILES = (
     "alerts.enriched.jsonl",
     "alerts.enriched.again.jsonl",
     "rejected.jsonl",
-    "report.html",
+    "report.pdf",
     "run-times.json",
 )
 
@@ -162,7 +162,7 @@ def run_demo(out: Path, rules: Path, seed: int) -> tuple[list[StepResult], bool]
             ],
         ),
         (
-            "argus report --events events.jsonl --alerts alerts.enriched.jsonl -o report.html",
+            "argus report --events events.jsonl --alerts alerts.enriched.jsonl -o report.pdf",
             [
                 "report",
                 "--events",
@@ -170,7 +170,7 @@ def run_demo(out: Path, rules: Path, seed: int) -> tuple[list[StepResult], bool]
                 "--alerts",
                 "alerts.enriched.jsonl",
                 "-o",
-                "report.html",
+                "report.pdf",
             ],
         ),
     ]
@@ -253,10 +253,10 @@ def main() -> int:
     print(f"  {'pipeline total':<18} {total:6.2f} s  (detect + analyze + report)")
     print(f"\nSame result from the files alone (FR-CLI-07): {'yes' if same else 'NO'}")
 
-    report = args.out / "report.html"
+    report = args.out / "report.pdf"
     print(f"Report: {report}")
     if args.open:
-        webbrowser.open((out / "report.html").as_uri())
+        webbrowser.open((out / "report.pdf").as_uri())
     return 0 if same else 1
 
 

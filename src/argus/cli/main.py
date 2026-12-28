@@ -27,14 +27,9 @@ from argus.export.ocsf import (
     write_ocsf_events,
 )
 from argus.ingestion.router import parse_directory
-from argus.reporting.html_report import read_report_alerts, write_report
-from argus.reporting.serve import (
-    LOCAL_HOST,
-    REPORT_PORT,
-    make_report_server,
-    report_url,
-    serve_until_interrupted,
-)
+from argus.reporting.html_report import read_report_alerts
+from argus.reporting.pdf_report import write_pdf_report
+from argus.reporting.serve import LOCAL_HOST
 
 DASHBOARD_PORT = 8050
 DASHBOARD_INSTALL_HINT = (
@@ -383,36 +378,24 @@ def report(
         typer.Option(
             "-o",
             "--output",
-            help="Output path for the self-contained HTML report.",
+            help="Output path for the PDF incident report.",
         ),
-    ] = Path("reports/report.html"),
+    ] = Path("reports/report.pdf"),
     open_report: Annotated[
         bool,
         typer.Option(
             "--open",
-            help=(
-                "Serve the report on http://127.0.0.1 and open it in the default browser "
-                "until Ctrl+C."
-            ),
+            help="Open the generated PDF with the default PDF viewer.",
         ),
     ] = False,
-    port: Annotated[
-        int,
-        typer.Option(
-            "--port",
-            min=0,
-            max=65535,
-            help="Port used by --open (0 picks a free port).",
-        ),
-    ] = REPORT_PORT,
 ) -> None:
-    """Render the events and the enriched alerts into a self-contained HTML report."""
+    """Render the events and the enriched alerts into a PDF incident report."""
     load_cli_config()
 
     try:
         validate_report_paths(events, alerts, output)
 
-        data = write_report(events, alerts, output)
+        data = write_pdf_report(events, alerts, output)
 
     except (OSError, ValueError) as exc:
         runtime_error(f"Report generation failed: {exc}")
@@ -431,15 +414,15 @@ def report(
     if not open_report:
         return
 
+    uri = output.resolve().as_uri()
     try:
-        server = make_report_server(output, port)
-    except OSError as exc:
-        runtime_error(f"Cannot serve the report on port {port}: {exc}")
-
-    url = report_url(server, output)
-    typer.echo(f"Report served at {url} (Ctrl+C to stop)")
-    webbrowser.open(url)
-    serve_until_interrupted(server)
+        opened = webbrowser.open(uri)
+    except (OSError, webbrowser.Error) as exc:
+        runtime_error(f"Cannot open the report: {exc}")
+    if opened:
+        typer.echo(f"Report opened: {uri}")
+    else:
+        typer.echo(f"Could not open a PDF viewer. Open the report yourself: {output}")
 
 
 @app.command()

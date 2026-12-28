@@ -235,10 +235,10 @@ banner "Step 4 of 7 - argus analyze: anomaly detection, deduplication, MITRE map
 step analyze "${RUN[@]}" argus analyze --events events.jsonl --alerts alerts.jsonl --baseline baseline-events.jsonl -o alerts.enriched.jsonl
 
 # ----- step 5: report and OCSF export ------------------------------------------------------
-banner "Step 5 of 7 - argus report (HTML) and argus export (OCSF)"
-step report "${RUN[@]}" argus report --events events.jsonl --alerts alerts.enriched.jsonl -o report.html
+banner "Step 5 of 7 - argus report (PDF) and argus export (OCSF)"
+step report "${RUN[@]}" argus report --events events.jsonl --alerts alerts.enriched.jsonl -o report.pdf
 step export "${RUN[@]}" argus export --events events.jsonl --alerts alerts.enriched.jsonl -o ocsf
-echo "HTML report: $ROOT/$DEMO/report.html  (open it in a browser)"
+echo "PDF report: $ROOT/$DEMO/report.pdf  (open it in a PDF viewer)"
 
 # ----- step 6: evaluation ------------------------------------------------------------------
 banner "Step 6 of 7 - lab/eval.py: YAML rules, Z-score, Isolation Forest and Random Forest"
@@ -258,7 +258,7 @@ cat "$DEMO/evaluation.csv"
 banner "Step 7 of 7 - Summary"
 echo "Mode: $MODE"
 echo "Output folder: $ROOT/$DEMO"
-for f in events.jsonl alerts.jsonl baseline-events.jsonl alerts.enriched.jsonl report.html evaluation.json evaluation.csv; do
+for f in events.jsonl alerts.jsonl baseline-events.jsonl alerts.enriched.jsonl report.pdf evaluation.json evaluation.csv; do
     printf '  %-26s %s bytes\n' "$f" "$(wc -c < "$DEMO/$f" | tr -d ' \r')"
 done
 ls "$DEMO/ocsf" 2> /dev/null | sed 's|^|  ocsf/|'

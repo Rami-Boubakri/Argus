@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 
 from argus.cli import main
 from argus.cli.main import app, validate_report_paths
-from argus.reporting import html_report
+from argus.reporting import pdf_report
 from argus.reporting.html_report import SummaryCount
 
 runner = CliRunner()
@@ -102,7 +102,7 @@ def test_report_passes_the_options_to_write_report_and_prints_its_summary(
     monkeypatch.chdir(tmp_path)
     events, alerts = make_inputs(tmp_path)
     seen: dict[str, Any] = {}
-    real = html_report.write_report
+    real = pdf_report.write_pdf_report
 
     def spy(events_path: Any, alerts_path: Any, output_path: Any, **kwargs: Any) -> Any:
         seen["paths"] = (events_path, alerts_path, output_path)
@@ -117,14 +117,14 @@ def test_report_passes_the_options_to_write_report_and_prints_its_summary(
             by_type=(SummaryCount("rule", 3, 5),),
         )
 
-    monkeypatch.setattr(main, "write_report", spy)
+    monkeypatch.setattr(main, "write_pdf_report", spy)
 
     result = runner.invoke(
-        app, ["report", "--events", str(events), "--alerts", str(alerts), "-o", "out.html"]
+        app, ["report", "--events", str(events), "--alerts", str(alerts), "-o", "out.pdf"]
     )
 
     assert result.exit_code == 0, result.output
-    assert seen["paths"] == (events, alerts, Path("out.html"))
+    assert seen["paths"] == (events, alerts, Path("out.pdf"))
     assert seen["kwargs"] == {}
     assert result.output.splitlines() == [
         "Report completed.",
@@ -133,7 +133,7 @@ def test_report_passes_the_options_to_write_report_and_prints_its_summary(
         "Occurrences: 5",
         "By severity: high: 2, low: 1",
         "By detection type: rule: 3",
-        "Report output: out.html",
+        "Report output: out.pdf",
     ]
 
 
@@ -147,7 +147,7 @@ def test_report_turns_a_write_failure_into_a_run_error(
     def failing(*args: Any, **kwargs: Any) -> Any:
         raise error
 
-    monkeypatch.setattr(main, "write_report", failing)
+    monkeypatch.setattr(main, "write_pdf_report", failing)
 
     result = runner.invoke(app, ["report", "--events", str(events), "--alerts", str(alerts)])
 

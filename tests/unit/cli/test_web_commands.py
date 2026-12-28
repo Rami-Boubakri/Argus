@@ -1,5 +1,7 @@
 """Tests of the web commands: argus report --open and argus dashboard (ARG-70).
 
+argus report --open opens the PDF file itself; no HTTP server is started for it.
+
 No test opens a browser or keeps a port: the browser, the blocking serve loop and the
 dashboard launcher are replaced, and the real report server is bound on port 0.
 """
@@ -10,7 +12,6 @@ import http.client
 import sys
 import threading
 from collections.abc import Callable, Sequence
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -86,14 +87,14 @@ def test_serve_until_interrupted_releases_the_port_on_ctrl_c(
 def report_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
     events = tmp_path / "events.jsonl"
     alerts = tmp_path / "alerts.enriched.jsonl"
-    output = tmp_path / "report.html"
+    output = tmp_path / "report.pdf"
     events.write_text("", encoding="utf-8")
     alerts.write_text("", encoding="utf-8")
 
     def fake_write_report(
         events_path: Path, alerts_path: Path, output_path: Path
     ) -> SimpleNamespace:
-        output_path.write_text("<h1>Argus</h1>", encoding="utf-8")
+        output_path.write_bytes(b"%PDF-1.7\n")
         return SimpleNamespace(
             event_count=len(events_path.name),
             alert_count=len(alerts_path.name),
@@ -102,7 +103,7 @@ def report_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path
             by_type=[],
         )
 
-    monkeypatch.setattr(cli, "write_report", fake_write_report)
+    monkeypatch.setattr(cli, "write_pdf_report", fake_write_report)
     return events, alerts, output
 
 
@@ -111,60 +112,70 @@ def _report_args(paths: tuple[Path, Path, Path], *extra: str) -> list[str]:
     return ["report", "--events", str(events), "--alerts", str(alerts), "-o", str(output), *extra]
 
 
-def test_report_open_serves_the_report_and_opens_the_browser(
+def test_report_open_opens_the_pdf_with_the_default_viewer(
     report_inputs: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     opened: list[str] = []
-    served: list[ThreadingHTTPServer] = []
 
     def fake_open(url: str) -> bool:
         opened.append(url)
         return True
 
-    def fake_serve(server: ThreadingHTTPServer) -> None:
-        served.append(server)
-        server.server_close()
-
     monkeypatch.setattr("argus.cli.main.webbrowser.open", fake_open)
-    monkeypatch.setattr(cli, "serve_until_interrupted", fake_serve)
 
-    result = runner.invoke(cli.app, _report_args(report_inputs, "--open", "--port", "0"))
+    result = runner.invoke(cli.app, _report_args(report_inputs, "--open"))
 
     assert result.exit_code == 0, result.output
     assert "Report completed." in result.output
-    assert len(opened) == 1
-    assert opened[0].startswith("http://127.0.0.1:")
-    assert opened[0].endswith("/report.html")
-    assert f"Report served at {opened[0]} (Ctrl+C to stop)" in result.output
-    assert len(served) == 1
+    assert opened == [report_inputs[2].resolve().as_uri()]
+    assert opened[0].startswith("file:")
+    assert opened[0].endswith("/report.pdf")
+    assert f"Report opened: {opened[0]}" in result.output
 
 
-def test_report_without_open_does_not_serve(
+def test_report_without_open_does_not_open_a_viewer(
     report_inputs: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(*_: object) -> None:
-        raise AssertionError("the report must not be served without --open")
+        raise AssertionError("the report must not be opened without --open")
 
-    monkeypatch.setattr(cli, "make_report_server", fail)
+    monkeypatch.setattr("argus.cli.main.webbrowser.open", fail)
 
     result = runner.invoke(cli.app, _report_args(report_inputs))
 
     assert result.exit_code == 0, result.output
-    assert "Report served" not in result.output
+    assert "Report opened" not in result.output
 
 
-def test_report_open_reports_a_busy_port(
+def test_report_open_says_when_no_viewer_could_be_started(
     report_inputs: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def busy(report: Path, port: int) -> ThreadingHTTPServer:
-        raise OSError(f"address already in use: {report.name}:{port}")
+    monkeypatch.setattr("argus.cli.main.webbrowser.open", lambda url: False)
 
-    monkeypatch.setattr(cli, "make_report_server", busy)
+    result = runner.invoke(cli.app, _report_args(report_inputs, "--open"))
 
-    result = runner.invoke(cli.app, _report_args(report_inputs, "--open", "--port", "8060"))
+    assert result.exit_code == 0, result.output
+    assert "Could not open a PDF viewer." in result.output
 
-    assert result.exit_code != 0
-    assert "Cannot serve the report on port 8060" in result.output
+
+def test_report_open_turns_a_viewer_error_into_a_run_error(
+    report_inputs: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(url: str) -> bool:
+        raise OSError("no viewer")
+
+    monkeypatch.setattr("argus.cli.main.webbrowser.open", broken)
+
+    result = runner.invoke(cli.app, _report_args(report_inputs, "--open"))
+
+    assert result.exit_code == 1
+    assert "Cannot open the report: no viewer" in result.output
+
+
+def test_report_port_option_is_gone(report_inputs: tuple[Path, Path, Path]) -> None:
+    result = runner.invoke(cli.app, _report_args(report_inputs, "--open", "--port", "0"))
+
+    assert result.exit_code == 2
 
 
 # ---------------------------------------------------------------------------
